@@ -1,0 +1,89 @@
+---
+name: pdf-to-ebook
+description: Convert typeset PDF books into clean, reflowable EPUB3 and matching Kindle MOBI, and redo badly auto-converted MOBI/EPUB files from the PDF. Use whenever the user wants a PDF book as EPUB or MOBI, says an ebook conversion is broken or ugly (split paragraphs, lost headings, dead notes, wrong pictures), wants a book folder or library surveyed for what can be converted, or says things like "převeď PDF na EPUB", "oprav MOBI", "nachystej knihu do čtečky", "projdi složku knih". Not for editing PDFs or converting a short office document.
+---
+
+# PDF book -> EPUB + MOBI
+
+The PDF typesetting is the source of truth. A script does extraction and packaging; your work is to decide what each
+style means, look at the doubtful pages, and check the result by eye. Budget for that: every book has its own oddities.
+
+Paths: `S` = this skill's folder, `T` = `%LOCALAPPDATA%\pdf-to-ebook-tools`, `PY` = `T/venv/Scripts/python.exe`.
+If `T` is missing, set the tools up (portable, no system install). **Ask the user first: "Do you want conversion to MOBI (Kindle) too?"**
+Run `bash S/scripts/setup.sh` without arguments: it prints the total size for yes and for no, with what this computer already has
+taken into account. Put both sizes in the question, then run it with `--mobi` or `--no-mobi`. Only MOBI needs Calibre, by far the
+biggest part. Installed Java 11+ and Calibre are used instead of being downloaded. After `--no-mobi` make EPUBs only, do not
+offer or promise a MOBI, and if the user wants one later, run `setup.sh --mobi`. `PY S/scripts/tools.py` shows what is available.
+
+Work in the scratchpad, one work folder per book. The library may sit in a synced drive and holds the user's only copies.
+
+## 1. Survey (more than one book, or unknown state)
+
+`PY S/scripts/survey.py LIBRARY [filter] [--json f]` is read-only. Allow a minute or two for ~40 books.
+
+| PDF kind | What to do |
+|---|---|
+| `typeset` | Convert. `two_col_pct` over ~30 or a magazine layout means more manual work |
+| `scan+OCR` | Only OCR text behind page pictures: errors, no styles. Do not run it as a normal conversion; tell the user it needs proofreading and let them choose |
+| `scan` | No text at all. Would need OCR first. Report, do not convert |
+
+For existing ebooks the verdict is only a hint. Before calling one broken, open it and compare a few pages with the PDF.
+A publisher's EPUB with real headings and linked notes is normally better than anything we make: leave it, and if only
+the MOBI is poor, make the MOBI from that EPUB. `encrypted` files are DRM-protected: leave them alone.
+
+Show the user the list (convert / redo MOBI / leave / not possible) and agree on it before a batch.
+
+## 2. Convert one book
+
+1. `PY S/scripts/pdf2epub.py init BOOK.pdf WORK --cover cover.jpg` guesses `WORK/book.json` and prints the styles.
+2. Render a contact sheet of the PDF (title, contents, a chapter opening, notes, figures, tables, index) and look at it.
+   Then correct `book.json`: metadata from the title page, style roles, start/end page. See `references/config.md`.
+3. `PY S/scripts/pdf2epub.py build WORK/book.json`, then read `WORK/report.txt` and settle every line:
+   letters in PDF vs EPUB must match apart from things you can name; sections must equal the printed contents;
+   note refs and notes must pair up; every VECTOR / BOXED / ROTATED / CAPTION / PICTURE / LONG caption line is a page to look at.
+   Equal letter counts prove nothing is lost, not that it is in the right place. For that there are the `order:` line and the ORDER lines,
+   which compare the text with the order inside the PDF file: look at each page they name. Dozens of lines on many pages mean columns
+   read across; a few lines are often a caption mapped to `body`, or a page the PDF itself stores oddly (then nothing is wrong).
+   Notes and captions are not covered by it: read all captions once.
+   Skim the dropped lines (real text there means a wrong running head) and the guessed hyphen joins.
+4. Repeat until the report has only items you have checked. Fix through `book.json`, not by editing `out/`, which is rebuilt.
+5. `PY S/scripts/check.py WORK [--shots contents,c03#p37-1,...]` runs epubcheck, makes the MOBI (if Calibre is there), compares it with the
+   EPUB and takes screenshots. Look at `shots.png`, aiming `--shots` at figures, tables, notes, index and front matter.
+
+**Keep the whole book, not only the chapters.** `init` skips everything before `start_page`, so look at every page outside
+`start_page`..`end_page` and bring it back, by moving those limits or with `extra_docs`. The user wants all of these:
+
+| In print | In the ebook |
+|---|---|
+| Text on the inside covers and flaps (blurb, editors, reviews) | `extra_docs`, as real text, also when the PDF has it only as a picture: read it from the rendered page |
+| Library cataloging data, copyright, ISBN, publisher's address, series or thesis note, disclaimer | `extra_docs` "Publication Data" (and "Disclaimer"), front |
+| Production or editorial team | `extra_docs`, back (front if printed there) |
+| Back cover | last page: `extra_docs` with `page`, and its text as a caption or as real text below if there is more of it |
+| Dedication, foreword, preface, about the author | normal flow |
+
+Leave out only the printed contents and list of illustrations (the ebook has its own, linked), the half title, blank pages and
+marks of the scanning or cropping software. If the PDF has no back cover, say so. Compare the letters of these pages with the PDF too.
+
+## 3. What readers really do (learned the hard way)
+
+- **Some readers ignore the book's CSS**, stretch every picture to the column and use a dark theme. So order and grouping must
+  be right in the bare HTML. The bottom row of `shots.png` imitates this.
+- **People and portraits:** name as heading, then photo, then text. A floated photo ends up beside the previous person.
+- **Photo credit and caption** belong in one `figcaption`: `Caption (USAF Photo by X)`. Separate elements get different fonts.
+- **Small pictures** get transparent side margins so stretching keeps them small. The script does it from the printed width.
+- **Ornaments with a number** (chapter openers) are one picture, transparent, mid-grey digits so they show on dark pages.
+  The first *text* of a chapter must be its title: some readers build their contents list from it.
+- **JPEGs without a JFIF header and grey+alpha PNGs** break Kindle conversion. The script avoids both; `bad images` must be 0.
+- **Readers cache by identifier.** Raise `revision` for each delivered version and tell the user to delete the old copy first.
+- **Invisible white frames** in PDFs look like figures, and "Chapter 1" looks like a running head. Check when text is missing.
+
+## 4. Deliver
+
+- Name files like the PDF: `<same name>.epub` and `.mobi`, in the book's folder.
+- Never overwrite or delete the user's files unasked. If a MOBI is already there, save the new one as `<name> (z EPUB).mobi`
+  and let the user swap them, unless they said to replace it. Check that a file you made earlier is unchanged before replacing it.
+- `cmp` after copying. Report per book: what was made, what differs from print, what was left out, what is untested
+  (a real device always is). Answer in the user's language.
+
+For a batch, finish and show **one** book first, get the user's view in their reader, then do the rest one by one. Reuse the
+`book.json` roles between books of the same publisher (Air University Press books share fonts). Do not start agents unless asked.

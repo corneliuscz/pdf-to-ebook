@@ -8,11 +8,18 @@ description: Convert typeset PDF books into clean, reflowable EPUB3 and matching
 The PDF typesetting is the source of truth. A script does extraction and packaging; your work is to decide what each
 style means, look at the doubtful pages, and check the result by eye. Budget for that: every book has its own oddities.
 
-Paths: `S` = this skill's folder, `T` = `%LOCALAPPDATA%\pdf-to-ebook-tools`, `PY` = `T/venv/Scripts/python.exe`.
+Paths: `S` = this skill's folder, `T` = the tools folder, `PY` = Python in it. `PDF_EBOOK_TOOLS`, if set, replaces `T`.
+
+| System | `T` | `PY` |
+|---|---|---|
+| Windows (Git Bash) | `%LOCALAPPDATA%\pdf-to-ebook-tools` | `T/venv/Scripts/python.exe` |
+| macOS, Linux | `~/.local/share/pdf-to-ebook-tools` | `T/venv/bin/python` |
+
 If `T` is missing, set the tools up (portable, no system install). **Ask the user first: "Do you want conversion to MOBI (Kindle) too?"**
 Run `bash S/scripts/setup.sh` without arguments: it prints the total size for yes and for no, with what this computer already has
 taken into account. Put both sizes in the question, then run it with `--mobi` or `--no-mobi`. Only MOBI needs Calibre, by far the
-biggest part. Installed Java 11+ and Calibre are used instead of being downloaded. After `--no-mobi` make EPUBs only, do not
+biggest part. On macOS the setup does not download Calibre: if it is missing, tell the user to get it from
+https://calibre-ebook.com/download_osx (drag to Applications) or with `brew install --cask calibre`, then run `--mobi`. Installed Java 11+ and Calibre are used instead of being downloaded. After `--no-mobi` make EPUBs only, do not
 offer or promise a MOBI, and if the user wants one later, run `setup.sh --mobi`. `PY S/scripts/tools.py` shows what is available.
 
 Work in the scratchpad, one work folder per book. The library may sit in a synced drive and holds the user's only copies.

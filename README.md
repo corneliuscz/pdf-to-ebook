@@ -17,11 +17,25 @@ Scanned PDFs without a text layer need OCR first, which this skill does not do. 
 
 ## Requirements
 
-- Windows with Git Bash and Python 3
-- PowerShell 7 (`pwsh`), only if the setup has to download Calibre
+| System | Needs | Tools folder |
+|---|---|---|
+| Windows | Git Bash, Python 3; PowerShell 7 (`pwsh`) only if the setup has to download Calibre | `%LOCALAPPDATA%\pdf-to-ebook-tools` |
+| macOS | Python 3 (`python3`); for MOBI also Calibre, see below | `~/.local/share/pdf-to-ebook-tools` |
+| Linux | Python 3 with `venv` (package `python3-venv` on Debian and Ubuntu), `curl`, `unzip`; `xz` only if the setup has to download Calibre | `~/.local/share/pdf-to-ebook-tools` |
 
-Everything else is set up by `scripts/setup.sh` in `%LOCALAPPDATA%\pdf-to-ebook-tools`, with no system-wide install:
+Everything else is set up by `scripts/setup.sh` in the tools folder, with no system-wide install:
 PyMuPDF, Pillow, epubcheck, Java and, for MOBI only, Calibre. Java 11+ and Calibre already on the computer are used instead.
+Set `PDF_EBOOK_TOOLS` to use another folder, both for the setup and later. Chrome, Edge or Chromium is used for the screenshots
+if there is one; it is not downloaded.
+
+**Calibre on macOS** is not downloaded by the setup. Get it from [calibre-ebook.com](https://calibre-ebook.com/download_osx) and
+drag it to Applications (`~/Applications` works without an administrator), or run `brew install --cask calibre`.
+EPUB does not need it.
+
+**Calibre on Linux** is downloaded for x86-64 and ARM64, but needs a few system libraries that desktops usually have. If the
+setup names a missing one, install it (Debian and Ubuntu: `libegl1 libopengl0 libxcb-cursor0`) or install your distribution's Calibre.
+
+macOS support has not been tried on a real Mac yet.
 
 ## Install
 

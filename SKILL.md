@@ -86,7 +86,8 @@ text and lines may need its region corrected. The report has these extra lines: 
 
 There is one EPUB. It holds both forms and the reader picks: `assets/math.css` shows the MathML only where it can be drawn, a reader without it
 (or one that ignores CSS) shows the picture. Formulas wider than 20 letters are divided into rows, also in the pictures. The MOBI is made from
-`mobi-source.epub`, which has the formulas as sharp JPEGs, because Calibre turns PNG into GIF and readers shrink a GIF to jagged letters. SVG is not used:
+`mobi-source.epub`, which has the formulas as sharp JPEGs, because Calibre turns PNG into GIF with few shades.
+A reader that shrinks pictures without smoothing shows jagged letters in any format; that is a fault of the reader, check the same book in another one. SVG is not used:
 KF8 supports it, but some phone readers do not show SVG formulas.
 
 1. After the first build run `PY S/scripts/pdf2epub.py math WORK/book.json --pages 3,4,11` and look at `WORK/math/pages.png`: every formula on

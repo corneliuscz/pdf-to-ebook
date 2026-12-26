@@ -7,7 +7,7 @@
 Všechny tři kroky jsou naprogramované, a to v jednom pull requestu. Zbytek dokumentu je původní plán. Od něj se výsledek liší takto:
 
 - **EPUB je jeden a má obojí.** Čtečka, která umí MathML, ukáže skutečné vzorce; ostatní ukážou obrázek. Přepíná to `assets/math.css`. Volba `math: "image"` proto není potřeba.
-- **MOBI má vlastní ostré obrázky.** Calibre převádí PNG na GIF a čtečka pak vzorec zmenší bez vyhlazení, takže je kostičkovaný. Vzorce proto jdou do MOBI jako JPEG ve vysokém rozlišení.
+- **MOBI má vlastní ostré obrázky.** Calibre převádí PNG na GIF s málo odstíny, vzorce proto jdou do MOBI jako JPEG ve vysokém rozlišení. Kostičky na snímcích z čtečky ebook-catalog ale dělala čtečka: obrázky zmenšuje bez vyhlazení, ať jsou v jakémkoli formátu.
 - **Dlouhé vzorce se dělí na řádky**, v obrázcích i v MathML: nejdřív za čárkou, potom před rovnítkem, před plus a minus a mezi závorkami součinu.
 - **SVG se nepoužívá.** Novější část MOBI (KF8) ho podporuje, ale některé čtečky v telefonu vzorce v SVG nezobrazí.
 - **Písmo STIX Two Math** je přibalené v knihách s MathML, protože telefony s Androidem matematické písmo nemají.

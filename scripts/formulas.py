@@ -377,7 +377,7 @@ class Formulas:
         return out or [r]
     def picture(s, it, path, k=0, kindle=False):
         """black on white. In EPUB as wide as a page of WIDE letters (em), with transparent sides, so that it is as big as the text on a phone.
-        For Kindle a JPEG without them: Calibre turns PNG into GIF, and readers shrink GIF without smoothing, to jagged letters"""
+        For Kindle a JPEG without them: Calibre turns PNG into GIF with few shades"""
         r = s.rows(it)[k]; full = max(r.width, WIDE * s.bz); z = (1300 if kindle else 1000) / (WIDE * s.bz); z = min(z, 2200 / full); p = s.d[it['page']].get_pixmap(matrix=pymupdf.Matrix(z, z), clip=r, colorspace=pymupdf.csGRAY); g = Image.frombytes('L', (p.width, p.height), p.samples)
         if kindle: g.save(path, quality=88); return g.size
         w = max(p.width, round(full * z)); im = Image.new('LA', (w, p.height), (255, 0)); im.paste(Image.merge('LA', (g, Image.new('L', g.size, 255))), ((w - p.width) // 2, 0)); im.save(path, optimize=True); return im.size

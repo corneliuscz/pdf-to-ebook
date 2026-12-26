@@ -16,6 +16,8 @@ for k, u in {'(': '00 10 12 20', ')': '01 11 13 21', '[': '02 14 22 68', ']': '0
              '|': '0c', '‖': '0d', '∑': '50 58', '∏': '51 59', '∫': '52 5a', '∮': '48 49', '∐': '60 61', '⋃': '53 5b', '⋂': '54 5c', '⨆': '46 47', '⨀': '4a 4b', '⨁': '4c 4d', '⨂': '4e 4f', '⨄': '55 5d', '⋀': '56 5e', '⋁': '57 5f',
              '√': '70 71 72 73', 'ˆ': '62 63 64', '˜': '65 66 67'}.items():
     for h in u.split(): EX[int(h, 16)] = k
+BRK = set('=<>≤≥≪≫≈∼≃≅≡≠∝≐≜≲≳→↦⇒⇔←↔⟶∈⩽⩾+−±∓')      # a long formula may go on to the next line before these
+WIDE = 20      # letters (em) on a line of a small screen: formulas are scaled and divided for it
 OPS = set('∑∏∫∮∐⋃⋂⨆⨀⨁⨂⨄⋀⋁')
 ADV = {'¼': '=', 'þ': '+', 'ð': '(', 'Þ': ')', '½': '[', '\x01': '−', '\x02': '×', '\x03': '∗', '\x04': '±'}      # APS and Elsevier "AdvP" fonts pretend to be Latin-1
 ACC = {'ˆ': '\u0302', '^': '\u0302', '˜': '\u0303', '~': '\u0303', '¯': '\u0304', '˙': '\u0307', '¨': '\u0308', '´': '\u0301', '`': '\u0300', 'ˇ': '\u030c', '˘': '\u0306', '˚': '\u030a', '˝': '\u030b', '⃗': '\u20d7'}
@@ -231,6 +233,7 @@ class Formulas:
                 if not up or not dn or y > h.y - .1 * z or raised and any(c.z > .87 * z for c in up + dn) or max(c.x1 for c in up + dn) - min(c.x0 for c in up + dn) < .55 * (x1 - x0): continue
                 T = up + dn; T += [c for c in A if c.c == '√' and c not in T and x0 - 1 < c.cx < x1 and y - z < c.top < y + z]
             T = [c for c in T if id(c) not in own or own[id(c)] is h or own[id(c)].x1 - own[id(c)].x0 < x1 - x0 + 3 * z]      # not the letters of the lines above and below
+            T = [c for c in T if not (c.z < .87 * z and c.y > y and any(m.z > .87 * z and m.y > h.y + .8 * z and .2 * z < m.y - c.y < .6 * z and -1 < c.x0 - m.x1 < 1.5 for m in A))]      # nor an exponent of the line below
             if len(T) < 2: continue
             F.append(dict(x0=bx, x1=x1, y0=min(y - 1, min(c.y - .75 * c.z for c in T)), y1=max(c.y + .25 * c.z for c in T), T=T, h=h, up=raised, R=[r for r in R if bx - 1 <= r[0] and r[1] <= x1 + 1 and abs(r[2] - y) < 2 * z]))
         gone = set()
@@ -258,7 +261,7 @@ class Formulas:
             r = e['clip']; T = [c for L in P for c in L if c.x0 >= r.x0 - 2 and c.x1 <= r.x1 + 2 and r.y0 - 1 < c.cy < r.y1 + 1]; it = s.item(n, 'display', r, chars(T), e['num'])
             if 'o' in e: it.update(e['o']); s.used.add(id(e['o'])); it['chars'] = chars(T)
             if it.get('skip'): continue
-            ids = set(map(id, T + e['nk'])); P = [[c for c in L if id(c) not in ids] for L in P]; it['col'] = e['col']; it['words'] = len(re.findall(r'[^\W\d_]{4,}', ''.join('\x01' if c.m else c.c for c in sorted(T, key=lambda c: (round(c.y), c.x0)))))
+            ids = set(map(id, T + e['nk'])); P = [[c for c in L if id(c) not in ids] for L in P]; it['col'] = e['col']; it['T'] = T; it['words'] = len(re.findall(r'[^\W\d_]{4,}', ''.join('\x01' if c.m else c.c for c in sorted(T, key=lambda c: (round(c.y), c.x0)))))
             out.append(dict(seq=min((c.k for c in T), default=0), y=(r.y0 + r.y1) / 2, x0=r.x0, x1=r.x1, top=r.y0, bot=r.y1, font='formula', size=s.bz, runs=[[f'\x00M{it["i"]}\x00', '']], horiz=True, role='math', eq=it))
         P = [L for L in P if any(c.c.strip() for c in L)]; P = s.inline(P, R, n)[0]
         for q in s.segs(P): out.append(s.line(q))
@@ -308,24 +311,95 @@ class Formulas:
         tex = it['tex'] or it.get('draft', ''); it['mml'] = None; it.pop('bad', None)
         if not tex: return None
         m, bad = mathml(tex, it['kind'] == 'display')
-        if m and it['kind'] == 'display':
+        if m:
             a, b = norm(it['chars']), norm(''.join(ET.fromstring(m).itertext()), m.count('<msqrt') + m.count('<mroot')); x = a - b; y = b - a
             if (x or y) and not it.get('checked'): bad = 'only in the PDF: ' + ' '.join(x.elements()) + ' | only in the transcript: ' + ' '.join(y.elements())
         if bad: it['bad'] = bad; return None
         it['mml'] = m; return m
-    def picture(s, it, path):
-        """black on white, as wide as it would be on a page 20 letters (em) wide, so that it is as big as the text on a phone"""
-        r = pymupdf.Rect(it['clip']); full = max(r.width, 20 * s.bz); z = min(1000 / (20 * s.bz), 1900 / full); p = s.d[it['page']].get_pixmap(matrix=pymupdf.Matrix(z, z), clip=r, colorspace=pymupdf.csGRAY)
-        g = Image.frombytes('L', (p.width, p.height), p.samples).point(lambda v: min(15, (v + 8) // 17)); w = max(p.width, round(full * z)); im = Image.new('P', (w, p.height), 16); im.putpalette([v for k in range(16) for v in [k * 17] * 3] + [255] * 3)
-        q = Image.frombytes('P', g.size, g.tobytes()); im.paste(q, ((w - p.width) // 2, 0)); im.save(path, optimize=True, transparency=16); return im.size
+    def rows(s, it):
+        """a formula wider than a small screen -> pieces to be set one under another, all in one scale"""
+        r = pymupdf.Rect(it['clip']); z = s.bz; lim = WIDE * z; n = it['page']; T = [c for c in it.get('T', []) if c.c.strip()]
+        if r.width <= lim or not T: return [r]
+        r = pymupdf.Rect([round(v * 3) / 3 for v in r]); im = s.ink(n).crop([round(v * 3) for v in r]); w, h = im.size; D = im.tobytes(); main = [c for c in T if c.z > .87 * z]; out = []
+        G = [x['rect'] for x in s.d[n].get_drawings()]
+        if sum(q.y1 - q.y0 > 6 * z for q in G if q.x0 < r.x1 and q.x1 > r.x0 and q.y0 < r.y1 and q.y1 > r.y0): return [r]      # a figure with labels, not a formula
+        def runs(on, gap):
+            o = []
+            for i, v in enumerate(on):
+                if v and o and i - o[-1][1] <= gap: o[-1][1] = i + 1
+                elif v: o.append([i, i + 1])
+            return o
+        def of(y): k = (y - r.y0) * 3; return min(range(len(B)), key=lambda i: max(B[i][0] - k, k - B[i][1], 0))
+        B = runs([min(D[y * w:y * w + w]) < 200 for y in range(h)], .3 * z * 3)
+        if len(B) > 1:      # printed rows: each has a sign like = or + on its line
+            ok = {of(c.y - .3 * c.z) for c in main if c.c in BRK}; G = []
+            for i, q in enumerate(B):
+                if G and (i not in ok or G[-1][2] not in ok): G[-1][1] = q[1]; G[-1][2] = i if i in ok else G[-1][2]
+                else: G.append([*q, i])
+            B = G
+        for y0, y1, *_ in B:
+            X = runs([any(D[y * w + x] < 200 for y in range(y0, y1)) for x in range(w)], 0)
+            if not X: continue
+            Q = sorted([c for c in main if y0 - 4 <= (c.cy - r.y0) * 3 <= y1 + 4], key=lambda c: c.x0); dep = 0; pv = None; at = {}; cut = []; bar = 0; ang = {}; o = None
+            for i, c in enumerate(Q):      # < and > as brackets: > before another sign or bracket, and the < it belongs to
+                if c.c == '<': o = i
+                elif c.c == '>' and ang.get('o') != o and o is not None and (i + 1 == len(Q) or Q[i + 1].c in BRK or Q[i + 1].c in ')],;.'): ang.update({o: 1, i: -1, 'o': o})
+            for i, c in enumerate(Q):
+                if c.c in ')]}⟩' or ang.get(i) == -1: dep -= 1
+                if c.c in '|∣' and bar: bar = 0; dep -= 1; c_ = 0
+                else: c_ = c.c in '|∣'
+                if c.c in BRK and i not in ang and pv and (pv.c not in BRK or i - 1 in ang) and pv.c not in '([{⟨,': at[c.x0] = dep
+                elif pv and c.x0 - pv.x1 > .8 * z and pv.c in ',;.' and (nx := min(k.x0 for k in T if k.x0 > pv.x1 and y0 - 4 <= (k.cy - r.y0) * 3 <= y1 + 4)) - pv.x1 > .8 * z: at[nx] = dep - .5      # a small fraction may come first
+                elif pv and c.c in '([{' and pv.c in ')]}.·⋯…': at[c.x0] = dep + .5      # a product of brackets
+                if c.c in '([{⟨' or ang.get(i) == 1: dep += 1
+                if c_: bar = 1; dep += 1
+                pv = c
+            for (_, a), (b, _) in zip(X, X[1:]):      # blank strips from top to bottom, so never through a fraction or a root
+                q = min(at, key=lambda v: abs((v - r.x0) * 3 - b), default=None)
+                if q is not None and abs((q - r.x0) * 3 - b) < (12 if at[q] % 1 else 6): cut.append(((a + b) / 2, at[q]))
+            P = [(X[0][0], X[-1][1])]
+            for lv in (0, .5, 1, 2):      # outside brackets first, inside them only if that is not enough
+                N = []
+                for a, b in P:
+                    if b - a <= lim * 3: N.append((a, b)); continue
+                    K = [c for c, d in cut if a < c < b and d <= lv]; best = [c for c, d in cut if a < c < b and d < 0]; st = a
+                    while b - st > lim * 3:
+                        f = [k for k in K if st + .25 * lim * 3 < k <= st + lim * 3]
+                        g = [k for k in f if k in best and k > st + .4 * lim * 3]; f = g or f      # after a comma is the best place
+                        if not f: f = [k for k in K if k > st + lim * 3][:1]
+                        if not f: break
+                        N.append((st, f[-1])); st = f[-1]
+                    N.append((st, b))
+                P = N
+            for a, b in P:
+                q = s.box(n, (r.x0 + a / 3, r.y0 + y0 / 3, r.x0 + b / 3, r.y0 + y1 / 3))
+                if q: out.append(pymupdf.Rect(max(q.x0 - 1, r.x0 + a / 3 if a > X[0][0] else 0), q.y0 - 1.5, min(q.x1 + 1, r.x0 + b / 3 if b < X[-1][1] else 9e9), q.y1 + 1.5))
+        return out or [r]
+    def picture(s, it, path, k=0, kindle=False):
+        """black on white. In EPUB as wide as a page of WIDE letters (em), with transparent sides, so that it is as big as the text on a phone.
+        For Kindle a JPEG without them: Calibre turns PNG into GIF, and readers shrink GIF without smoothing, to jagged letters"""
+        r = s.rows(it)[k]; full = max(r.width, WIDE * s.bz); z = (1300 if kindle else 1000) / (WIDE * s.bz); z = min(z, 2200 / full); p = s.d[it['page']].get_pixmap(matrix=pymupdf.Matrix(z, z), clip=r, colorspace=pymupdf.csGRAY); g = Image.frombytes('L', (p.width, p.height), p.samples)
+        if kindle: g.save(path, quality=88); return g.size
+        w = max(p.width, round(full * z)); im = Image.new('LA', (w, p.height), (255, 0)); im.paste(Image.merge('LA', (g, Image.new('L', g.size, 255))), ((w - p.width) // 2, 0)); im.save(path, optimize=True); return im.size
+    def math(s, it):
+        """the MathML to put into the book: a long formula in parts that the reader may set on several lines"""
+        m = s.ml(it)
+        if not m or it['kind'] == 'inline': return m
+        wide = pymupdf.Rect(it['clip']).width > .7 * WIDE * s.bz; e = re.fullmatch(r'\s*\\begin\{(aligned|align\*?|split|gather(?:ed|\*)?)\}(.*)\\end\{\1\}\s*', it['tex'], re.S)
+        if not wide: return m
+        L = [mathml(q, True)[0] for q in texrows(e.group(2))] if e else [m]
+        return m if None in L else ''.join(f'<div>{parts(q)}</div>' for q in L) if len(L) > 1 else parts(L[0])
     def fill(s, b, mode, word, imgs):
-        """markers in the finished HTML -> pictures or MathML"""
+        """markers in the finished HTML -> formulas. mode: epub = MathML with a picture for readers that cannot draw it, mobi = pictures only"""
         def one(m):
-            it = s.items[int(m.group(1))]; mm = s.ml(it) if mode == 'mathml' else None
-            if it['kind'] == 'inline': return mm or f'<span class="im">{it["html"]}</span>'
-            a = f' id="{it["anchor"]}"' if it.get('anchor') else ''; no = f' <span class="eqno">{esc(it["num"])}</span>' if it['num'] else ''
-            if mm: return f'<div class="eq"{a}>{mm}{no}</div>'
-            f = f'f{it["id"]}.png'; imgs[f] = it; alt = it['tex'] or (word + ' ' + it['num']).strip(); return f'<div class="eq"{a}><img src="../images/{f}" alt="{html.escape(alt)}"/>{no}</div>'
+            it = s.items[int(m.group(1))]; mm = s.math(it) if mode == 'epub' else None
+            if it['kind'] == 'inline': return (f'<span class="mml" hidden="hidden">{mm}</span><span class="im nomml">{it["html"]}</span>' if mm else f'<span class="im">{it["html"]}</span>')
+            a = f' id="{it["anchor"]}"' if it.get('anchor') else ''; no = f' <span class="eqno">{esc(it["num"])}</span>' if it['num'] else ''; alt = it['tex'] or (word + ' ' + it['num']).strip(); I = ''
+            for k, r in enumerate(s.rows(it)):
+                f = f'f{it["id"]}{"-" + str(k + 1) if k else ""}.{"jpg" if mode == "mobi" else "png"}'; imgs[f] = it, k
+                I += f'<img src="../images/{f}" alt="{html.escape(alt) if not k else ""}"' + (f' style="width: {min(100, round(100 * r.width / (WIDE * s.bz)))}%"' if mode == 'mobi' else '') + '/>'
+            w = max(r.width for r in s.rows(it)) / s.bz; fs = f' style="font-size: {max(60, round(100 * WIDE / w))}%"' if w > WIDE else ''      # what cannot be divided gets smaller
+            return f'<div class="eq"{a}>' + (f'<div class="mml" hidden="hidden"{fs}>{mm}</div><div class="nomml">{I}</div>' if mm else I) + no + '</div>'
         return re.sub('\x00M(\\d+)\x00', one, b)
     def anchors(s):
         seen = set(); s.link = {}
@@ -420,8 +494,75 @@ def mathml(tex, display):
     m = re.sub(r'<mi>([^\w<>&\s]|&#x0*2[12][0-9A-F]{2};)</mi>', lambda k: k.group(0) if unicodedata.category(html.unescape(k.group(1)))[0] == 'L' or html.unescape(k.group(1)) == '∞' else f'<mo>{k.group(1)}</mo>', m)
     try: x = ET.fromstring(m)
     except ET.ParseError as e: return None, f'TeX not understood, broken MathML: {e}'
+    tag = lambda e: e.tag.split('}')[-1]; fun = lambda e: tag(e) == 'mi' and len((e.text or '').strip()) > 1 and e.text.strip().isalpha() or tag(e) in ('msub', 'msup', 'msubsup', 'munder') and len(e) and fun(e[0])
+    for e in list(x.iter()):
+        K = list(e)
+        if tag(e) == 'mover' and len(K) == 2 and (K[1].text or '').strip() == '―' or tag(e) == 'mover' and len(K) == 2 and (K[1].text or '').strip() == '¯' and len(''.join(K[0].itertext()).strip()) > 1:
+            e.tag = K[0].tag.rsplit('}', 1)[0] + '}mrow'; e.remove(K[1]); e.set('style', 'border-top: .06em solid; padding-top: .1em; margin: 0 .06em'); continue
+        for k, l in zip(K, K[1:]):      # bars of a determinant grow with it
+            if tag(k) == 'mtable' and tag(l) == 'mo' and (l.text or '').strip() in ('|', '∣', '‖', '∥'): l.set('form', 'postfix'); l.set('stretchy', 'true')
+        if tag(e) in ('math', 'mrow', 'mstyle', 'mtd'):      # spaces: none inside |x|, around a / b and after a minus that is a sign
+            bar = 0; pv = '('
+            for k in K:
+                b = k if tag(k) == 'mo' else k[0] if tag(k) in ('msub', 'msup', 'msubsup') and len(k) and tag(k[0]) == 'mo' else None; c = (b.text or '').strip() if b is not None else ''
+                if c in ('|', '∣') and not b.get('form') and K[0] is not k is not K[-1] or c in ('|', '∣') and b is not k: b.set('form', 'postfix' if bar else 'prefix'); b.set('lspace', '0'); b.set('rspace', '0'); b.set('stretchy', 'false')
+                if c in ('|', '∣'): bar = not bar; c = '(' if bar else ')'
+                elif c == '/': b.set('lspace', '0'); b.set('rspace', '0')
+                elif c == '∞': b.tag = b.tag[:-2] + 'mi'
+                elif c in ('−', '-', '+', '±', '∓') and (pv in BRK or pv in ('(', '[', '{', ',')): b.set('form', 'prefix')
+                pv = c or 'x'
+        if tag(e) not in ('math', 'mrow', 'mstyle', 'mtd') or not any(map(fun, K)): continue
+        for k in K: e.remove(k)
+        for a, k in enumerate(K):      # cos x, not cosx
+            l = K[a - 1] if a else None; sp = lambda: e.append(ET.Element(e.tag.rsplit('}', 1)[0] + '}mspace' if '}' in e.tag else 'mspace', {'width': '0.167em'}))
+            if l is not None and tag(k) != 'mspace' and tag(l) != 'mspace' and (fun(l) and (tag(k) != 'mo') or fun(k) and (tag(l) != 'mo' or (l.text or '').strip() in (')', ']', '}'))): sp()
+            e.append(k)
+    ET.register_namespace('', MNS); m = ET.tostring(x, encoding='unicode')
+    if display:      # latex2mathml forgets the limits inside brackets
+        for e in x.iter():
+            n = e.tag.split('}')[-1]; f = ''.join(e[0].itertext()).strip() if n in ('msub', 'msup', 'msubsup') and len(e) else ''
+            if f and (f in OPS and f not in '∫∮' or f in ('lim', 'max', 'min', 'sup', 'inf', 'lim sup', 'lim inf')) and (n != 'msup' or f in OPS): e.tag = e.tag.replace(n, {'msub': 'munder', 'msup': 'mover', 'msubsup': 'munderover'}[n])
+        ET.register_namespace('', MNS); m = ET.tostring(x, encoding='unicode')
     if '\\' in re.sub(r'\\setminus|\\backslash', '', ''.join(x.itertext())): return None, 'TeX command not known: ' + ' '.join(re.findall(r'\\\w*', ''.join(x.itertext()))[:4])
     return m.replace('<math ', f'<math alttext="{html.escape(tex)}" ', 1), None
+MNS = 'http://www.w3.org/1998/Math/MathML'
+def texrows(t):
+    """rows of an aligned formula, without the alignment marks"""
+    o = ['']; d = 0
+    for q in re.findall(r'\\begin\{|\\end\{|\\\\(?:\[[^\]]*\])?|\\.|.', t, re.S):
+        d += q.startswith('\\begin') - q.startswith('\\end')
+        if q.startswith('\\\\') and not d: o.append('')
+        elif q != '&' or d: o[-1] += q
+    return [q for q in o if q.strip()]
+def parts(m):
+    """MathML in one piece -> nested pieces to break the line between: at commas first, then before = and the like, before + and -,
+    and between the brackets of a product. A piece moves to the next line whole if it fits there"""
+    x = ET.fromstring(m); tag = lambda e: e.tag.split('}')[-1]; K = list(x)
+    while len(K) == 1 and tag(K[0]) in ('mrow', 'mstyle'): K = list(K[0])
+    o = [(0, [])]; dep = 0; pv = '='; bar = 0; new = False      # (level of the break before it, elements)
+    for e in K:
+        g = tag(e); q = e if g == 'mo' else e[0] if g in ('msub', 'msup', 'msubsup') and len(e) and tag(e[0]) == 'mo' else None; c = (q.text or '').strip() if q is not None else ''; fence = g == 'mrow' and len(e) and tag(e[0]) == 'mo'
+        shut = c in (')', ']', '}', '⟩') or c in ('|', '∣') and bar
+        if shut: dep -= 1; bar = bar and c not in ('|', '∣')
+        if not dep and o[-1][1] and not shut:
+            if new and g != 'mspace': o.append((0, [])); new = False
+            elif g == 'mo' and c and c in BRK and pv not in BRK and pv not in ('(', '[', '{', '⟨', ','): o.append((2 if c in '+−±∓' else 1, [])); e.set('form', 'infix')
+            elif (fence or c in ('(', '[', '{')) and pv in (')', ']', '}'): o.append((3, []))
+        if not dep and g == 'mspace' and pv in (',', ';', '…'): new = True      # the space itself stays at the end of the line
+        o[-1][1].append(e)
+        if c in ('(', '[', '{', '⟨'): dep += 1
+        elif c in ('|', '∣') and not shut: dep += 1; bar = 1
+        pv = c or (')' if fence else g)
+    if len(o) == 1: return m
+    ET.register_namespace('', MNS)
+    def out(P, lv):
+        if len(P) == 1: q = ET.Element(f'{{{MNS}}}math', {'displaystyle': 'true'}); q.extend(P[0][1]); return ET.tostring(q, encoding='unicode')
+        G = []
+        for i, p in enumerate(P):
+            if i and p[0] > lv: G[-1].append(p)
+            else: G.append([p])
+        return out(P, lv + 1) if len(G) == 1 else ' '.join(out(g, lv + 1) if len(g) == 1 else f'<span class="mmp">{out(g, lv + 1)}</span>' for g in G)
+    return out(o, 0)
 TEXC = {'−': '-', '∗': '*', '∥': r'\|', '‖': r'\|', '{': r'\{', '}': r'\}', '%': r'\%', '&': r'\&', '#': r'\#', '√': r'\surd ', '�': ''}
 def linear(L, R):
     """a small formula from the places of its characters -> (HTML in one line, TeX). R = rules (x0, x1, y)"""

@@ -31,9 +31,9 @@ p.attrib { text-align: right; text-indent: 0; }
 p.verse { text-indent: 0; text-align: left; margin: .6em 0; }
 p.pub { text-indent: 0; text-align: left; margin: .5em 0; }
 
-/* formulas: a picture is as wide as the column, small formulas have transparent margins inside the picture */
+/* formulas: a picture is as wide as the column, small formulas have transparent margins inside the picture; a long one is several pictures */
 div.eq { margin: .8em 0; text-align: center; page-break-inside: avoid; break-inside: avoid; }
-div.eq img { width: 100%; height: auto; }
+div.eq img { display: block; width: 100%; height: auto; margin: 0 auto .4em; }
 .eqno { display: block; text-align: right; }
 p.cont { text-indent: 0; }
 p.bib { margin: .3em 0 .3em 1.8em; text-indent: -1.8em; text-align: left; }

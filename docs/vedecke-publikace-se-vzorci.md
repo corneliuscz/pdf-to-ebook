@@ -6,8 +6,12 @@
 
 Všechny tři kroky jsou naprogramované, a to v jednom pull requestu. Zbytek dokumentu je původní plán. Od něj se výsledek liší takto:
 
-- **`book.epub` má vzorce vždy jako obrázky.** Zobrazí je každá čtečka a vzniká z něj MOBI. Jakmile je aspoň jeden vzorec přepsaný, vznikne navíc `book-mathml.epub` se skutečnou matematikou. Volba `math: "image"` proto není potřeba.
-- **Zlomky a odmocniny uvnitř věty** se v `book.epub` píší do řádku, například (a+b)/c nebo √(x). MathML mají jen v druhém souboru.
+- **EPUB je jeden a má obojí.** Čtečka, která umí MathML, ukáže skutečné vzorce; ostatní ukážou obrázek. Přepíná to `assets/math.css`. Volba `math: "image"` proto není potřeba.
+- **MOBI má vlastní ostré obrázky.** Calibre převádí PNG na GIF a čtečka pak vzorec zmenší bez vyhlazení, takže je kostičkovaný. Vzorce proto jdou do MOBI jako JPEG ve vysokém rozlišení.
+- **Dlouhé vzorce se dělí na řádky**, v obrázcích i v MathML: nejdřív za čárkou, potom před rovnítkem, před plus a minus a mezi závorkami součinu.
+- **SVG se nepoužívá.** Novější část MOBI (KF8) ho podporuje, ale některé čtečky v telefonu vzorce v SVG nezobrazí.
+- **Písmo STIX Two Math** je přibalené v knihách s MathML, protože telefony s Androidem matematické písmo nemají.
+- **Zlomky a odmocniny uvnitř věty** jsou v EPUB v MathML; čtečky bez něj a MOBI je ukážou v řádku, například (a+b)/c nebo √(x).
 - **Čísla nad řádkem v článku** vedou do bibliografie, když článek takto cituje.
 
 Vyzkoušeno 26. 12. 2026:
@@ -19,9 +23,9 @@ Vyzkoušeno 26. 12. 2026:
 | LIGO, první detekce gravitačních vln (arXiv 1602.03837) | Dvousloupcový článek z časopisu, fonty bez správné mapy znaků |
 | ResNet (arXiv 1512.03385) | Dva sloupce, tabulky a obrázky |
 | Perelman (arXiv math/0211159) | Hustá matematika, zlomkové čáry uložené jako obrázky |
-| Hardy a Boole (Project Gutenberg) | Ukázky ze dvou učebnic matematiky |
+| Hardy a Boole (Project Gutenberg) | Ukázky ze dvou učebnic matematiky; u Hardyho přepsaných 138 vzorců |
 
-Článek Adam a Attention prošly celou kontrolou: epubcheck bez chyb u obou EPUB, v MOBI nechybí žádný znak ani obrázek. Na 40 stranách Hardyho zbyly z 299 falešných odkazů na poznámky 4. Kniha bez vzorců vychází stejně jako dřív.
+Článek Adam a Attention prošly celou kontrolou: epubcheck bez chyb, v MOBI nechybí žádný znak ani obrázek. Na 40 stranách Hardyho zbyly z 299 falešných odkazů na poznámky 4. Kniha bez vzorců vychází stejně jako dřív.
 
 Nevyzkoušeno: skutečný Kindle, čtečky v telefonu, PDF z Wordu, Windows a macOS.
 
@@ -137,6 +141,6 @@ Testovat se bude na čtyřech druzích sazby: dvousloupcový článek, jednoslou
 
 ## Rozhodnutí
 
-- **Čtečky:** MOBI se čte hlavně na Kindle Paperwhite, EPUB v telefonu v různých aplikacích. Výchozí jsou proto obrázky, MathML je druhý soubor.
+- **Čtečky:** MOBI se čte hlavně na Kindle Paperwhite, EPUB v telefonu v různých aplikacích. Po vyzkoušení první ukázky: v EPUB má být hlavně MathML, obrázek jen jako náhrada; v MOBI ostré obrázky.
 - **Vzorové publikace:** volně dostupné články z arXivu a dvě učebnice z Project Gutenberg, viz výše.
 - **Celé učebnice:** vzorce v nich zůstávají obrázky, přepisují se jen vybrané. Místní model na rozpoznání vzorců zatím přidán není.

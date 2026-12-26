@@ -77,23 +77,28 @@ marks of the scanning or cropping software. If the PDF has no back cover, say so
 sets the title, authors, abstract, tables, figures and references. Check `line_roles` and `image_regions` it made; a figure drawn from
 text and lines may need its region corrected. The report has these extra lines: FORMULAS (counts), FORMULA (look at it), LINKS (citations and references made).
 
-| Formula | `book.epub` and MOBI | `book-mathml.epub` |
-|---|---|---|
-| Letters, indexes, exponents in a sentence | text with `<sub>`, `<sup>` | the same |
-| Fraction or root in a sentence | on one line: `(a+b)/c`, `√(x)` | MathML |
-| On a line of its own | picture from the PDF | MathML where a checked transcript exists, else picture |
+| Formula | `book.epub`, reader with MathML | `book.epub`, other readers | MOBI |
+|---|---|---|---|
+| Letters, indexes, exponents in a sentence | text with `<sub>`, `<sup>` | the same | the same |
+| Fraction or root in a sentence | MathML | on one line: `(a+b)/c`, `√(x)` | on one line |
+| On a line of its own, transcribed | MathML, breaks to the width of the screen | picture | picture |
+| On a line of its own, not transcribed | picture | picture | picture |
+
+There is one EPUB. It holds both forms and the reader picks: `assets/math.css` shows the MathML only where it can be drawn, a reader without it
+(or one that ignores CSS) shows the picture. Formulas wider than 20 letters are divided into rows, also in the pictures. The MOBI is made from
+`mobi-source.epub`, which has the formulas as sharp JPEGs, because Calibre turns PNG into GIF and readers shrink a GIF to jagged letters. SVG is not used:
+KF8 supports it, but some phone readers do not show SVG formulas.
 
 1. After the first build run `PY S/scripts/pdf2epub.py math WORK/book.json --pages 3,4,11` and look at `WORK/math/pages.png`: every formula on
    its own line framed red, those inside a sentence blue. Correct mistakes in `WORK/math.json` (see `references/config.md`), then build again.
-2. The pictures work in every reader, so this alone is a finished book. A second EPUB with real mathematics (formulas grow with the
-   text and follow a dark theme) is worth it if the user's reader shows MathML: Apple Books, Thorium, Kobo and Google Play Books do.
-   Transcribe a paper whole; in a textbook with thousands of formulas ask the user which part.
-3. To transcribe: `pdf2epub.py math WORK/book.json` writes `WORK/math/sheet-NN.png` with formulas not yet transcribed. Read them and put LaTeX
-   into `tex` of the same `id` in `math.json`. Write exactly what is printed, also the author's mistakes. Build again: characters of the transcript are
+2. Transcribe the formulas: MathML grows with the text, follows a dark theme and is what the user wants in EPUB. Do a paper whole without asking;
+   in a textbook with thousands of formulas ask which part. `pdf2epub.py math WORK/book.json` writes `WORK/math/sheet-NN.png` with formulas not
+   yet transcribed. Read them and put LaTeX into `tex` of the same `id` in `math.json`. Write exactly what is printed, also the author's mistakes.
+   Put `\quad` after a comma between separate formulas: that is the first place where the line may break. Build again: characters of the transcript are
    compared with the PDF, and one that differs stays a picture and is named in the report.
-4. `check.py` puts print and transcript side by side in `WORK/math/compare-NN.png`. **Look at all of them:** the comparison of characters does not
+3. `check.py` puts print and transcript side by side in `WORK/math/compare-NN.png`. **Look at all of them:** the comparison of characters does not
    notice a swapped numerator and denominator or an index on the wrong letter.
-5. Deliver `book.epub` as the main file, the other as `<same name> (MathML).epub`, and say what the difference is. MOBI is always made from the pictures.
+4. `formulas turned into GIF` in the output of `check.py` must be 0. Look at a chapter at the width of a phone (about 380 px) too.
 
 ## 3. What readers really do (learned the hard way)
 

@@ -52,7 +52,7 @@ A list in the work folder, made by the first build and kept by the next ones. On
 | It is text, not a formula | `"skip": true` |
 | Add a formula that was not found, or join two | new item `{"manual": true, "page": 4, "clip": [x0,y0,x1,y1], "num": "(7)"}`; found formulas under it give way |
 
-An inline formula uses `tex` instead of `draft` in the MathML edition when it is filled in.
+An inline formula uses `tex` instead of `draft` for the MathML when it is filled in.
 
 ## Typical trouble
 | Symptom | Cause and cure |

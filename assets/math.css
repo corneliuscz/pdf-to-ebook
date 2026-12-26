@@ -1,0 +1,12 @@
+/* added to a book with MathML. The picture (or the one-line text) is what every reader shows; a reader that can draw
+   MathML also knows math-style and swaps it for the real formula. The font is for phones, which have none with big brackets and roots. */
+@font-face { font-family: "STIX Two Math"; src: url("../fonts/STIXTwoMath-Regular.woff2") format("woff2"); }
+.mml { display: none; }
+@supports (math-style: normal) {
+  div.mml { display: block !important; text-align: center; overflow-x: auto; padding: .2em 0 .4em; }
+  span.mml { display: inline !important; }
+  .nomml { display: none !important; }
+}
+.mmp { display: inline-block; }
+.mml div { margin: .5em 0; }
+math { font-family: "STIX Two Math", math; }

@@ -9,7 +9,7 @@ and checks the result by eye.
 ## What it handles
 
 - headings, linked contents, notes, back index, captions, figures and tables
-- formulas: as pictures that work in every reader, and on request a second EPUB with real mathematics (MathML)
+- formulas: real mathematics (MathML) in EPUB, with a picture for readers that cannot show it; sharp pictures in MOBI; long ones divided for small screens
 - scientific papers: two columns, authors, abstract, theorems, linked citations, equations and figures
 - a survey of a whole library: what can be converted, what is only a scan, which existing ebooks look poor
 - a report comparing the ebook with the PDF: letter counts, reading order, unpaired notes, hyphen joins
@@ -63,3 +63,5 @@ Convert only books you have the right to convert.
 ## License
 
 [AGPL-3.0](LICENSE). The scripts build on PyMuPDF, which is licensed under the AGPL.
+
+The font in `assets/fonts` is STIX Two Math, under the SIL Open Font License (`assets/fonts/OFL.txt`). It is put into books with formulas.

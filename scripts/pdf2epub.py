@@ -429,7 +429,7 @@ class Build(Book):
         if s.c.get('article'): s.note('LINKS made:', ', '.join(f'{v} {k}' for k, v in n.items()) or 'none', '| references', len(s.bib), '| numbered formulas', len(eq), '| figures and tables', len(fg))
     def formula_report(s, imgs):
         F = s.F; d, t, i, p = F.count(); lost = F.save(); ok = sum(1 for it in F.items if it['kind'] == 'display' and it['tex'] and not it.get('skip') and F.ml(it))
-        s.note(f'FORMULAS: {d} on lines of their own on {p} pages ({len(imgs)} pictures in the book), {i} fractions and roots inside lines | transcribed {t}, of them good {ok}')
+        s.note(f'FORMULAS: {d} on lines of their own on {p} pages ({sum(not it.get('skip') and it['kind'] == 'display' and not F.ml(it) for it in F.items)} only as pictures, {len({it['id'] for it, k in imgs.values() if k})} divided for small screens), {i} fractions and roots inside lines | transcribed {t}, of them good {ok}')
         for it in F.items:
             if it.get('skip'): continue
             if it.get('bad'): s.note('FORMULA stays a picture,' if it['kind'] == 'display' else 'FORMULA stays in one line,', it['id'], it['bad'])
@@ -796,8 +796,9 @@ class Build(Book):
             q[2] = re.sub(r'(?m)^<p class="ix\d">.*$', lambda m: re.sub(r'([,;:”).] ?(?:<em>|<strong>)?)(\d{1,4})([–-]\d{1,4}|[–-] ?<em>\d{1,4}</em>)?(?= ?[,;<n]|[.:]?$|[.:](?: |<)| ill)', ixl, m.group(0)), q[2])
         s.links(D); word = s.lab['formula']; imgs = {}; raw = {q[0]: q[2] for q in D}
         if s.F:
-            for q in D: q[2] = s.F.fill(q[2], 'image', word, imgs)
-            for f, it in imgs.items(): s.F.picture(it, f'{s.out}/OEBPS/images/{f}')
+            mimg = {}; mob = {f: s.F.fill(b, 'mobi', word, mimg) for f, b in raw.items()}
+            for q in D: q[2] = re.sub(r'(?s)<(span|div) class="mml" hidden="hidden"[^>]*>.*?</\1>(?=<(?:span|div) class="(?:im )?nomml")', '', s.F.fill(q[2], 'epub', word, imgs))      # without MathML, for the comparison with the PDF
+            for f, (it, k) in imgs.items(): s.F.picture(it, f'{s.out}/OEBPS/images/{f}', k)
         front = []
         if c['cover']:
             im = Image.open(c['cover']).convert('RGB'); im.save(f'{s.out}/OEBPS/images/cover.jpg', quality=92); front.append(['cover.xhtml', s.lab['cover'], f'<div class="cover"><img src="../images/cover.jpg" alt="{html.escape(s.lab["cover"] + ": " + c["title"])}"/></div>', []])
@@ -811,9 +812,11 @@ class Build(Book):
         toc = fr + D + bk; LC = esc(s.lab['contents']); con = f'<h1>{LC}</h1>\n<div class="contents">\n' + ''.join(f'<p class="c1"><a href="{f}">{esc(html.unescape(t))}</a></p>\n' + ''.join(f'<p class="c2"><a href="{f}#{i}">{esc(html.unescape(h))}</a></p>\n' for lv, i, h in H if lv == 2) for f, t, b, H in toc) + '</div>'
         docs = front + fr + [['contents.xhtml', s.lab['contents'], con, []]] + D + bk; lg = c['language']; T = lambda t: esc(html.unescape(t))
         def package(out, epub, docs, tag=''):
+            ma = any('<math ' in q[2] for q in docs); lk = '\n<link rel="stylesheet" type="text/css" href="../css/math.css"/>' if ma else ''; here = os.path.dirname(os.path.abspath(__file__))
             for f, t, b, H in docs:
-                open(f'{out}/OEBPS/text/{f}', 'w', encoding='utf8', newline='\n').write(f'<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="{lg}" xml:lang="{lg}">\n<head>\n<meta charset="utf-8"/>\n<title>{T(t)}</title>\n<link rel="stylesheet" type="text/css" href="../css/style.css"/>\n</head>\n<body>\n{b}\n</body>\n</html>\n')
+                open(f'{out}/OEBPS/text/{f}', 'w', encoding='utf8', newline='\n').write(f'<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="{lg}" xml:lang="{lg}">\n<head>\n<meta charset="utf-8"/>\n<title>{T(t)}</title>\n<link rel="stylesheet" type="text/css" href="../css/style.css"/>{lk}\n</head>\n<body>\n{b}\n</body>\n</html>\n')
             css = os.path.join(s.wd, 'style.css'); shutil.copy(css if os.path.exists(css) else os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets', 'style.css'), f'{out}/OEBPS/css/style.css')
+            if ma: os.makedirs(f'{out}/OEBPS/fonts', exist_ok=True); shutil.copy(f'{here}/../assets/math.css', f'{out}/OEBPS/css'); shutil.copy(f'{here}/../assets/fonts/STIXTwoMath-Regular.woff2', f'{out}/OEBPS/fonts')
             nav = ''; ncx = ''; k = 0; order = [q for q in docs if q[0] != 'cover.xhtml']
             for f, t, b, H in order:
                 k += 1; h2 = [(i, h) for lv, i, h in H if lv == 2]; nav += f'<li><a href="text/{f}">{T(t)}</a>' + ('<ol>' + ''.join(f'<li><a href="text/{f}#{i}">{T(h)}</a></li>' for i, h in h2) + '</ol>' if h2 else '') + '</li>\n'
@@ -826,6 +829,7 @@ class Build(Book):
             w('OEBPS/toc.ncx', f'<?xml version="1.0" encoding="utf-8"?>\n<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="{uid}"/></head><docTitle><text>{esc(c["title"])}</text></docTitle><navMap>\n{ncx}</navMap></ncx>')
             man = ''.join(f'<item id="{f[:-6]}" href="text/{f}" media-type="application/xhtml+xml"{" properties=" + chr(34) + "mathml" + chr(34) if "<math " in b else ""}/>\n' for f, _, b, _ in docs)
             for f in sorted(os.listdir(f'{out}/OEBPS/images')): man += f'<item id="img-{f.replace(".", "-")}" href="images/{f}" media-type="image/{"png" if f.endswith("png") else "jpeg"}"{" properties=" + chr(34) + "cover-image" + chr(34) if f == "cover.jpg" else ""}/>\n'
+            if ma: man += '<item id="mathcss" href="css/math.css" media-type="text/css"/>\n<item id="mathfont" href="fonts/STIXTwoMath-Regular.woff2" media-type="font/woff2"/>\n'
             cr = ''.join(f'<dc:creator id="a{i}">{esc(a)}</dc:creator><meta refines="#a{i}" property="role" scheme="marc:relators">{c["role"]}</meta>\n' for i, a in enumerate(au)); now = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
             w('OEBPS/content.opf', f'<?xml version="1.0" encoding="utf-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="{lg}">\n<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n<dc:identifier id="uid">{uid}</dc:identifier>\n<dc:title>{esc(c["title"] + (": " + c["subtitle"] if c["subtitle"] else ""))}</dc:title>\n{cr}<dc:language>{lg}</dc:language>\n' + (f'<dc:publisher>{esc(c["publisher"])}</dc:publisher>\n' if c['publisher'] else '') + (f'<dc:date>{c["date"]}</dc:date>\n' if c['date'] else '') + f'<meta property="dcterms:modified">{now}</meta>\n' + ('<meta name="cover" content="img-cover-jpg"/>\n' if c['cover'] else '') + f'</metadata>\n<manifest>\n<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>\n<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>\n<item id="css" href="css/style.css" media-type="text/css"/>\n{man}</manifest>\n<spine toc="ncx">\n' + ''.join(f'<itemref idref="{f[:-6]}"/>\n' for f, *_ in docs) + f'</spine>\n<guide>' + (f'<reference type="cover" title="{html.escape(s.lab["cover"])}" href="text/cover.xhtml"/>' if c['cover'] else '') + f'<reference type="toc" title="{html.escape(s.lab["contents"])}" href="text/contents.xhtml"/><reference type="text" title="{html.escape(s.lab["start"])}" href="text/{D[0][0]}"/></guide>\n</package>')
             w('META-INF/container.xml', '<?xml version="1.0"?>\n<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
@@ -835,13 +839,17 @@ class Build(Book):
                 for r, _, fs in os.walk(out):
                     for f in sorted(fs): q = os.path.join(r, f); z.write(q, os.path.relpath(q, out).replace('\\', '/'), zipfile.ZIP_DEFLATED)
             return ep
-        ep = package(s.out, 'book.epub', docs); mm = f'{s.wd}/out-mathml'; shutil.rmtree(mm, ignore_errors=True)
-        for f in (f'{s.wd}/book-mathml.epub',):
-            if os.path.exists(f): os.remove(f)
-        if s.F and any(it['tex'] and s.F.ml(it) for it in s.F.items if it['kind'] == 'display' and not it.get('skip')):      # second edition with real formulas
-            used = {}; two = [[f, t, s.F.fill(raw[f], 'mathml', word, used) if f in raw else b, H] for f, t, b, H in docs]; shutil.copytree(s.out, mm)
-            for f in set(imgs) - set(used): os.remove(f'{mm}/OEBPS/images/{f}')
-            print('->', package(mm, 'book-mathml.epub', two, '|mathml'), 'formulas as MathML')
+        ed = lambda g: [[f, t, g(f) if f in raw else b, H] for f, t, b, H in docs]; mo = f'{s.wd}/out-mobi'; shutil.rmtree(mo, ignore_errors=True)
+        if os.path.exists(f'{s.wd}/mobi-source.epub'): os.remove(f'{s.wd}/mobi-source.epub')
+        if imgs:      # Kindle gets pictures of its own
+            shutil.copytree(s.out, mo); [os.remove(f'{mo}/OEBPS/images/{f}') for f in imgs]
+            for f, (it, k) in mimg.items(): s.F.picture(it, f'{mo}/OEBPS/images/{f}', k, True)
+            E = ed(mob.get); ni = f'{mo}/OEBPS/images/'      # other PNGs (small grey figures) would become GIFs too
+            for f in [f for f in os.listdir(ni) if f.endswith('.png')]:
+                im = Image.open(ni + f).convert('RGBA'); bg = Image.new('RGBA', im.size, 'white'); bg.alpha_composite(im); bg.convert('RGB').save(ni + f[:-4] + '.jpg', quality=90); os.remove(ni + f)
+                for q in E: q[2] = q[2].replace(f'images/{f}"', f'images/{f[:-4]}.jpg"')
+            package(mo, 'mobi-source.epub', E)
+        ep = package(s.out, 'book.epub', ed(lambda f: s.F.fill(raw[f], 'epub', word, {})) if s.F else docs)
         if not au: s.note('AUTHOR missing: take it from the title page')
         od = s.check_order(D)
         if s.F: s.formula_report(imgs)

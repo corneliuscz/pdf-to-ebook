@@ -104,6 +104,8 @@ KF8 supports it, but some phone readers do not show SVG formulas.
 
 - **Some readers ignore the book's CSS**, stretch every picture to the column and use a dark theme. So order and grouping must
   be right in the bare HTML. The bottom row of `shots.png` imitates this.
+- **Some readers draw MathML as pictures of their own**, so CSS for `img` around formulas hits those too. Style only our pictures
+  (`img.fml`); `div.eq img { width: 100% }` once blew a single letter up to a whole page.
 - **People and portraits:** name as heading, then photo, then text. A floated photo ends up beside the previous person.
 - **Photo credit and caption** belong in one `figcaption`: `Caption (USAF Photo by X)`. Separate elements get different fonts.
 - **Small pictures** get transparent side margins so stretching keeps them small. The script does it from the printed width.

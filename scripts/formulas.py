@@ -227,7 +227,7 @@ class Formulas:
             if not H: continue
             h = min(H, key=lambda q: (abs(q.y - .3 * q.z - y) > .7 * q.z, max(q.x0 - x1, x0 - q.x1, 0), abs(q.y - .3 * q.z - y))); z = h.z; near = [c for c in A if x0 - 1 < c.cx < x1 + 1 and abs(c.cy - y) < 1.5 * z]
             rad = next((c for c in A if c.c == '√' and abs(c.x1 - x0) < 2.5 and abs(c.top - y) < 3), None); raised = y < h.y - .5 * z and not rad
-            if rad: T = [c for c in near if y - 1 < c.cy < h.y + .5 * z and c is not rad] + [rad]; bx = rad.x0
+            if rad: T = [c for c in near if y - 1 < c.cy < h.y + .5 * z and c is not rad]; T += [c for c in index(A, rad) if c not in T] + [rad]; bx = rad.x0
             else:
                 up = [c for c in near if y - .85 * z < c.y < y + 1 and c.cy < y]; dn = [c for c in near if c.cy > y and c.y < y + (1.2 if not raised else .8) * z and (c.z < .87 * z or c.y > y + .45 * z)]; bx = x0
                 if not up or not dn or y > h.y - .1 * z or raised and any(c.z > .87 * z for c in up + dn) or max(c.x1 for c in up + dn) - min(c.x0 for c in up + dn) < .55 * (x1 - x0): continue
@@ -397,7 +397,7 @@ class Formulas:
             a = f' id="{it["anchor"]}"' if it.get('anchor') else ''; no = f' <span class="eqno">{esc(it["num"])}</span>' if it['num'] else ''; alt = it['tex'] or (word + ' ' + it['num']).strip(); I = ''
             for k, r in enumerate(s.rows(it)):
                 f = f'f{it["id"]}{"-" + str(k + 1) if k else ""}.{"jpg" if mode == "mobi" else "png"}'; imgs[f] = it, k
-                I += f'<img src="../images/{f}" alt="{html.escape(alt) if not k else ""}"' + (f' style="width: {min(100, round(100 * r.width / (WIDE * s.bz)))}%"' if mode == 'mobi' else '') + '/>'
+                I += f'<img class="fml" src="../images/{f}" alt="{html.escape(alt) if not k else ""}"' + (f' style="width: {min(100, round(100 * r.width / (WIDE * s.bz)))}%"' if mode == 'mobi' else '') + '/>'
             w = max(r.width for r in s.rows(it)) / s.bz; fs = f' style="font-size: {max(60, round(100 * WIDE / w))}%"' if w > WIDE else ''      # what cannot be divided gets smaller
             return f'<div class="eq"{a}>' + (f'<div class="mml" hidden="hidden"{fs}>{mm}</div><div class="nomml">{I}</div>' if mm else I) + no + '</div>'
         return re.sub('\x00M(\\d+)\x00', one, b)
@@ -495,10 +495,13 @@ def mathml(tex, display):
     try: x = ET.fromstring(m)
     except ET.ParseError as e: return None, f'TeX not understood, broken MathML: {e}'
     tag = lambda e: e.tag.split('}')[-1]; fun = lambda e: tag(e) == 'mi' and len((e.text or '').strip()) > 1 and e.text.strip().isalpha() or tag(e) in ('msub', 'msup', 'msubsup', 'munder') and len(e) and fun(e[0])
+    for e in x.iter():
+        if tag(e) == 'mo' and len((e.text or '').strip()) > 1 and e.text.strip().isalpha(): e.tag = e.tag[:-2] + 'mi'      # names of functions
     for e in list(x.iter()):
         K = list(e)
         if tag(e) == 'mover' and len(K) == 2 and (K[1].text or '').strip() == '―' or tag(e) == 'mover' and len(K) == 2 and (K[1].text or '').strip() == '¯' and len(''.join(K[0].itertext()).strip()) > 1:
-            e.tag = K[0].tag.rsplit('}', 1)[0] + '}mrow'; e.remove(K[1]); e.set('style', 'border-top: .06em solid; padding-top: .1em; margin: 0 .06em'); continue
+            e.remove(K[0]); w = ET.Element(e.tag.rsplit('}', 1)[0] + '}mrow', {'style': 'border-top: .06em solid; padding-top: .1em; margin: 0 .06em'}); w.append(K[0]); e.insert(0, w)
+            K[1].text = '¯'; K[1].set('stretchy', 'true'); K[1].set('style', 'visibility: hidden; font-size: 1%'); continue      # browsers draw the sign too short, readers with a drawing of their own ignore the style
         for k, l in zip(K, K[1:]):      # bars of a determinant grow with it
             if tag(k) == 'mtable' and tag(l) == 'mo' and (l.text or '').strip() in ('|', '∣', '‖', '∥'): l.set('form', 'postfix'); l.set('stretchy', 'true')
         if tag(e) in ('math', 'mrow', 'mstyle', 'mtd'):      # spaces: none inside |x|, around a / b and after a minus that is a sign
@@ -546,7 +549,7 @@ def parts(m):
         if shut: dep -= 1; bar = bar and c not in ('|', '∣')
         if not dep and o[-1][1] and not shut:
             if new and g != 'mspace': o.append((0, [])); new = False
-            elif g == 'mo' and c and c in BRK and pv not in BRK and pv not in ('(', '[', '{', '⟨', ','): o.append((2 if c in '+−±∓' else 1, [])); e.set('form', 'infix')
+            elif g == 'mo' and c and c in BRK and pv not in BRK and pv not in ('(', '[', '{', '⟨', ','): o.append((2 if c in '+−±∓' else 1, [])); e.set('form', 'infix'); e.set('lspace', '0em'); e.set('rspace', '0.222em' if c in '+−±∓' else '0.278em')      # the space between the pieces stands before it
             elif (fence or c in ('(', '[', '{')) and pv in (')', ']', '}'): o.append((3, []))
         if not dep and g == 'mspace' and pv in (',', ';', '…'): new = True      # the space itself stays at the end of the line
         o[-1][1].append(e)
@@ -564,6 +567,9 @@ def parts(m):
         return out(P, lv + 1) if len(G) == 1 else ' '.join(out(g, lv + 1) if len(g) == 1 else f'<span class="mmp">{out(g, lv + 1)}</span>' for g in G)
     return out(o, 0)
 TEXC = {'−': '-', '∗': '*', '∥': r'\|', '‖': r'\|', '{': r'\{', '}': r'\}', '%': r'\%', '&': r'\&', '#': r'\#', '√': r'\surd ', '�': ''}
+def index(L, rad):
+    """the n of an n-th root: small, over the hook of the sign"""
+    return [c for c in L if c.z < .75 * rad.z and rad.x0 - .3 * rad.z < c.x0 and c.x1 < rad.x1 + .5 and c.x1 > rad.x0 + 1 and rad.top - .3 * rad.z < c.cy < rad.top + .85 * rad.z and c.c.strip()]
 def linear(L, R):
     """a small formula from the places of its characters -> (HTML in one line, TeX). R = rules (x0, x1, y)"""
     L = [c for c in L if c.c.strip()]
@@ -571,7 +577,9 @@ def linear(L, R):
     for r in sorted(R, key=lambda r: r[0] - r[1]):
         x0, x1, y = r; rad = next((c for c in L if c.c == '√' and abs(c.x1 - x0) < 2.5), None); In = [c for c in L if x0 - 1 < c.cx < x1 + 1 and c is not rad]; Rr = [q for q in R if q is not r]
         le = [c for c in L if c.cx <= (rad.x0 if rad else x0 - 1) and c is not rad]; ri = [c for c in L if c.cx >= x1 + 1]
-        if rad and In: a = linear(In, [q for q in Rr if q[2] > y]); mid = f'√({a[0]})' if len(In) > 1 else f'√{a[0]}', r'\sqrt{%s}' % a[1]
+        if rad and In:
+            k = index(L, rad); In = [c for c in In if c not in k]; le = [c for c in le if c not in k]; a = linear(In, [q for q in Rr if q[2] > y]); k = linear(k, []) if k else None
+            mid = (f'<sup>{k[0]}</sup>' if k else '') + (f'√({a[0]})' if len(In) > 1 else f'√{a[0]}'), r'\sqrt%s{%s}' % (f'[{k[1]}]' if k else '', a[1])
         else:
             up = [c for c in In if c.cy < y]; dn = [c for c in In if c.cy >= y]
             if not up or not dn: continue

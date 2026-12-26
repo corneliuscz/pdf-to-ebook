@@ -9,4 +9,4 @@
 }
 .mmp { display: inline-block; }
 .mml div { margin: .5em 0; }
-math { font-family: "STIX Two Math", math; }
+math { font-family: "STIX Two Math", math; white-space: nowrap; }

@@ -1,6 +1,6 @@
 ---
 name: pdf-to-ebook
-description: Convert typeset PDF books into clean, reflowable EPUB3 and matching Kindle MOBI, and redo badly auto-converted MOBI/EPUB files from the PDF. Use whenever the user wants a PDF book as EPUB or MOBI, says an ebook conversion is broken or ugly (split paragraphs, lost headings, dead notes, wrong pictures), wants a book folder or library surveyed for what can be converted, or says things like "převeď PDF na EPUB", "oprav MOBI", "nachystej knihu do čtečky", "projdi složku knih". Not for editing PDFs or converting a short office document.
+description: Convert typeset PDF books and scientific papers with formulas into clean, reflowable EPUB3 and matching Kindle MOBI, and redo badly auto-converted MOBI/EPUB files from the PDF. Use whenever the user wants a PDF book, textbook or paper as EPUB or MOBI, says an ebook conversion is broken or ugly (split paragraphs, lost headings, dead notes, wrong pictures, scattered formulas), wants a book folder or library surveyed for what can be converted, or says things like "převeď PDF na EPUB", "oprav MOBI", "nachystej knihu do čtečky", "projdi složku knih", "převeď článek", "paper se vzorci". Not for editing PDFs or converting a short office document.
 ---
 
 # PDF book -> EPUB + MOBI
@@ -30,7 +30,7 @@ Work in the scratchpad, one work folder per book. The library may sit in a synce
 
 | PDF kind | What to do |
 |---|---|
-| `typeset` | Convert. `two_col_pct` over ~30 or a magazine layout means more manual work |
+| `typeset` | Convert. `two_col_pct` over ~30 or a magazine layout means more manual work, except for a two-column paper (`--article`). `math_pct` = share of pages with formulas, see "Formulas and papers" |
 | `scan+OCR` | Only OCR text behind page pictures: errors, no styles. Do not run it as a normal conversion; tell the user it needs proofreading and let them choose |
 | `scan` | No text at all. Would need OCR first. Report, do not convert |
 
@@ -70,6 +70,30 @@ Show the user the list (convert / redo MOBI / leave / not possible) and agree on
 
 Leave out only the printed contents and list of illustrations (the ebook has its own, linked), the half title, blank pages and
 marks of the scanning or cropping software. If the PDF has no back cover, say so. Compare the letters of these pages with the PDF too.
+
+## Formulas and papers
+
+`init` finds mathematical fonts by itself and writes `"math": true`. For a scientific paper use `init PAPER.pdf WORK --article`: it also
+sets the title, authors, abstract, tables, figures and references. Check `line_roles` and `image_regions` it made; a figure drawn from
+text and lines may need its region corrected. The report has these extra lines: FORMULAS (counts), FORMULA (look at it), LINKS (citations and references made).
+
+| Formula | `book.epub` and MOBI | `book-mathml.epub` |
+|---|---|---|
+| Letters, indexes, exponents in a sentence | text with `<sub>`, `<sup>` | the same |
+| Fraction or root in a sentence | on one line: `(a+b)/c`, `√(x)` | MathML |
+| On a line of its own | picture from the PDF | MathML where a checked transcript exists, else picture |
+
+1. After the first build run `PY S/scripts/pdf2epub.py math WORK/book.json --pages 3,4,11` and look at `WORK/math/pages.png`: every formula on
+   its own line framed red, those inside a sentence blue. Correct mistakes in `WORK/math.json` (see `references/config.md`), then build again.
+2. The pictures work in every reader, so this alone is a finished book. A second EPUB with real mathematics (formulas grow with the
+   text and follow a dark theme) is worth it if the user's reader shows MathML: Apple Books, Thorium, Kobo and Google Play Books do.
+   Transcribe a paper whole; in a textbook with thousands of formulas ask the user which part.
+3. To transcribe: `pdf2epub.py math WORK/book.json` writes `WORK/math/sheet-NN.png` with formulas not yet transcribed. Read them and put LaTeX
+   into `tex` of the same `id` in `math.json`. Write exactly what is printed, also the author's mistakes. Build again: characters of the transcript are
+   compared with the PDF, and one that differs stays a picture and is named in the report.
+4. `check.py` puts print and transcript side by side in `WORK/math/compare-NN.png`. **Look at all of them:** the comparison of characters does not
+   notice a swapped numerator and denominator or an index on the wrong letter.
+5. Deliver `book.epub` as the main file, the other as `<same name> (MathML).epub`, and say what the difference is. MOBI is always made from the pictures.
 
 ## 3. What readers really do (learned the hard way)
 

@@ -30,3 +30,12 @@ p.sep { text-align: center; text-indent: 0; margin: 1em 0; }
 p.attrib { text-align: right; text-indent: 0; }
 p.verse { text-indent: 0; text-align: left; margin: .6em 0; }
 p.pub { text-indent: 0; text-align: left; margin: .5em 0; }
+
+/* formulas: a picture is as wide as the column, small formulas have transparent margins inside the picture */
+div.eq { margin: .8em 0; text-align: center; page-break-inside: avoid; break-inside: avoid; }
+div.eq img { width: 100%; height: auto; }
+.eqno { display: block; text-align: right; }
+p.cont { text-indent: 0; }
+p.bib { margin: .3em 0 .3em 1.8em; text-indent: -1.8em; text-align: left; }
+p.thm { margin-top: .8em; text-indent: 0; }
+sub { font-size: .7em; line-height: 0; }

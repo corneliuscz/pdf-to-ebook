@@ -1,7 +1,8 @@
 """Typeset PDF -> reflowable EPUB3, driven by a per-book config.
-  pdf2epub.py init  BOOK.pdf WORKDIR [--cover cover.jpg]   guess WORKDIR/book.json
+  pdf2epub.py init  BOOK.pdf WORKDIR [--cover cover.jpg] [--article]   guess WORKDIR/book.json; --article: a paper, not a book
   pdf2epub.py styles WORKDIR/book.json                     list fonts/sizes with samples and current role
   pdf2epub.py build WORKDIR/book.json                      WORKDIR/out, book.epub, report.txt
+  pdf2epub.py math  WORKDIR/book.json [--pages 3,4] [--all]  formulas: math.json and numbered pictures to read, or pages with frames
 Config reference: references/config.md"""
 import sys, os, re, io, json, bisect, html, uuid, shutil, zipfile, datetime, unicodedata, collections
 import pymupdf
@@ -13,9 +14,9 @@ C = collections.Counter
 CHAP = re.compile(r'(chapter|part|appendix|kapitola|část|příloha)\s+(\d{1,2}|[ivx]+|[a-h]|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)', re.I)
 # words the script itself puts into the book; other languages get English, "labels" in book.json overrides single words
 LABELS = {
-    'en': dict(contents='Contents', notes='Notes', footnotes='Footnotes', start='Start', cover='Cover', title_page='Title Page', edited_by='Edited by', chapter='Chapter'),
-    'cs': dict(contents='Obsah', notes='Poznámky', footnotes='Poznámky pod čarou', start='Začátek', cover='Obálka', title_page='Titulní strana', edited_by='Redakce', chapter='Kapitola'),
-    'sk': dict(contents='Obsah', notes='Poznámky', footnotes='Poznámky pod čiarou', start='Začiatok', cover='Obálka', title_page='Titulná strana', edited_by='Redakcia', chapter='Kapitola')}
+    'en': dict(contents='Contents', notes='Notes', footnotes='Footnotes', start='Start', cover='Cover', title_page='Title Page', edited_by='Edited by', chapter='Chapter', formula='Formula'),
+    'cs': dict(contents='Obsah', notes='Poznámky', footnotes='Poznámky pod čarou', start='Začátek', cover='Obálka', title_page='Titulní strana', edited_by='Redakce', chapter='Kapitola', formula='Vzorec'),
+    'sk': dict(contents='Obsah', notes='Poznámky', footnotes='Poznámky pod čiarou', start='Začiatok', cover='Obálka', title_page='Titulná strana', edited_by='Redakcia', chapter='Kapitola', formula='Vzorec')}
 
 # ---------------------------------------------------------------- reading lines
 ITEM = re.compile(r'\s*\(?([a-z]|\d{1,2})[.)]\s')
@@ -25,7 +26,7 @@ def style_of(s):
     if s['flags'] & 2 or re.search(r'Ital|Obli|-It$|LtIt', f): st += 'i'
     if s['flags'] & 16 or re.search(r'Bold|Demi|Black|Heavy|-Bd', f): st += 'b'
     return f, round(s['size'] * 2) / 2, st
-def text(l): return ''.join(r[0] for r in l['runs'])
+def text(l): return re.sub('\x00[^\x00]*\x00', '', ''.join(r[0] for r in l['runs']))      # without the markers of formulas
 def page_lines(pg):
     raw = []
     for b in pg.get_text('dict', flags=pymupdf.TEXT_PRESERVE_WHITESPACE)['blocks']:
@@ -60,8 +61,10 @@ def page_lines(pg):
 key = lambda l: f"{l['font']}|{l['size']:g}"
 
 class Book:
-    def __init__(s, pdf):
-        s.d = pymupdf.open(pdf); s.P = [page_lines(p) for p in s.d]; s.find_running()
+    def __init__(s, pdf, cfg=None, wd=None):
+        s.d = pymupdf.open(pdf); s.F = None
+        if cfg and cfg.get('math'): from formulas import Formulas; s.F = Formulas(s.d, cfg, wd)
+        s.P = [s.F.lines(n) for n in range(len(s.d))] if s.F else [page_lines(p) for p in s.d]; s.find_running()
     def find_running(s):
         """mark running heads / folios, derive printed page labels"""
         rep = C(); exact = C(); case = C(); edge = []; norm = lambda t: re.sub(r'\d+|\b[ivxlc]+\b', '#', t.lower())
@@ -91,11 +94,12 @@ class Book:
         return v if v and not v.isdigit() else f'f{n + 1}'
 
 # ---------------------------------------------------------------- init
-def init(pdf, wd, cover=None):
-    os.makedirs(wd, exist_ok=True); B = Book(pdf); cnt = C(); ln = C(); num = C(); L = collections.defaultdict(list)
+def init(pdf, wd, cover=None, article=False):
+    from formulas import share
+    os.makedirs(wd, exist_ok=True); own = {'math': True} if share(pdf) > .1 else {}; B = Book(pdf, own, wd); cnt = C(); ln = C(); num = C(); L = collections.defaultdict(list)
     for n, P in enumerate(B.P):
         for l in P:
-            if l.get('running'): continue
+            if l.get('running') or l.get('role') == 'math': continue
             k = key(l); t = text(l).strip(); cnt[k] += len(t); ln[k] += 1; num[k] += bool(re.match(r'\d{1,3}\.?\s+\S', t)); L[k].append((n, l))
     body = cnt.most_common(1)[0][0]; bf, bz = body.split('|'); bz = float(bz); tot = sum(cnt.values()); st = {}
     big = []
@@ -125,18 +129,71 @@ def init(pdf, wd, cover=None):
     m = B.d.metadata
     cfg = dict(pdf=os.path.abspath(pdf), cover=os.path.abspath(cover) if cover else None, title=m.get('title') or os.path.basename(pdf)[:-4], subtitle='',
         authors=[a for a in [(m.get('author') or '').strip()] if a], role='aut', publisher='', date='', language='en', start_page=start, end_page=len(B.P) - 1, skip_pages=[],
-        index_pages=[], styles=st, page_styles={}, image_regions=[], html_regions=[], drop_images=[], text_fixes=[], hyphen_keep=[], hyphen_join=[], extra_docs=[], revision=1)
+        index_pages=[], styles=st, page_styles={}, image_regions=[], html_regions=[], drop_images=[], text_fixes=[], hyphen_keep=[], hyphen_join=[], extra_docs=[], revision=1, **own)
+    if article: paper(B, cfg)
     json.dump(cfg, open(f'{wd}/book.json', 'w', encoding='utf8'), ensure_ascii=False, indent=1)
     print('body', body, '| start page', start, '| label offset', B.off, '| outline', len(toc)); styles(f'{wd}/book.json', B)
     for lv, t, p in toc[:60]: print('   ' * lv, p - 1, t[:80])
+    if own: d, _, i, p = B.F.count(); print(f'FORMULAS: {d} on lines of their own on {p} pages, {i} fractions and roots inside lines: "math" is on')
+    if article: print('ARTICLE: check title, authors, line_roles (page 0) and image_regions (tables) in book.json')
+    elif len(B.P) < 60 and any(re.match(r'abstract\b|references$', text(l).strip(), re.I) for P in B.P for l in P): print('This looks like a paper: init --article sets up title, authors, tables, references')
+def paper(B, cfg):
+    """what is particular about a paper: the first page, tables between rules"""
+    from formulas import tables
+    cfg.update(article=True, start_page=0); L = [l for l in B.P[0] if l['horiz'] and not l.get('running') and l.get('role') != 'math' and text(l).strip()]; H = B.d[0].rect.height; W = B.d[0].rect.width
+    big = max((l['size'] for l in L if l['y'] < .5 * H and len(text(l).strip()) > 5), default=0); T = [l for l in L if l['size'] > big - .6 and l['y'] < .5 * H]
+    if T:
+        z = [l for l in T if l['y'] - T[0]['y'] < 6 * big]; y = max(l['y'] for l in z); ti = re.sub(r'\s+', ' ', ' '.join(text(l).strip() for l in z)); cfg['title'] = ti.title() if ti.isupper() else re.sub(r'[*†‡∗]+$', '', ti)
+        rest = sorted([l for l in L if l['y'] > y + 1], key=lambda l: l['y']); body = {k for k, v in cfg['styles'].items() if v == 'body'}
+        end = next((l['top'] for l in rest if re.match(r'(abstract|abstrakt|summary|souhrn)\b', text(l).strip(), re.I) or re.match(r'(1|I)\.?\s+[^\W\d_]', text(l).strip()) and l['size'] >= max(q['size'] for q in rest[:3]) - 3 and key(l) not in body and len(text(l)) < 60), None)
+        if end is None:
+            for a, b, e in zip(rest, rest[1:], rest[2:]):
+                if all(q['x1'] - q['x0'] > .33 * W for q in (a, b, e)) and abs(a['x0'] - e['x0']) < 14 and abs(b['x0'] - e['x0']) < 3 and len(text(b)) > 60 and not re.search(r'\d[,\s]*$|univers|instit', text(b), re.I): end = a['top']; break
+        cfg['line_roles'] = [dict(page=0, clip=[0, round(min(l['top'] for l in z)) - 1, round(W), round(max(l['bot'] for l in z)) + 1], role='h1')]
+        if end and end > y + 5: a0 = min((l['top'] for l in rest), default=y + 3); cfg['line_roles'].append(dict(page=0, clip=[0, round(max(a0 - 1, max(l['bot'] for l in z) + 1)), round(W), round(end) - 1], role='author'))
+        A = [l for l in rest if end and l['y'] < end and not re.search(r'@|univers|instit|depart|laborat|collabor|google|\d{4}|received', text(l), re.I)][:3]
+        N = [re.sub(r'\s+', ' ', re.sub(r'[*†‡§¶∗\d]+(,[*†‡§¶∗\d]+)*', '', w)).strip(' ,') for l in A for w in re.split(r',|\band\b|\s{3,}| · ', ''.join(q for q, st in l['runs'] if 's' not in st and 'p' not in st and '\x00' not in q))]
+        cfg['authors'] = [w for w in N if re.fullmatch(r"[^\W\d_][\w.’'-]*( [\w.’'-]+){1,4}", w)] or cfg['authors']
+    for n, P in enumerate(B.P):      # small print under a short rule, starting with a raised number: notes
+        for l in P:
+            k = key(l)
+            if cfg['styles'].get(k) == 'quote' and l['y'] > .4 * H and l['runs'] and l['runs'][0][1][:1] in ('s', 'p') and re.fullmatch(r'\s*\d{1,2}\s*', l['runs'][0][0]) and any(0 < l['top'] - y < 60 and abs(x0 - l['x0']) < 20 and x1 - x0 < .3 * W for x0, x1, y in B.F.rules(n)): cfg['styles'][k] = 'note'
+    Z = tables(B.d); cols = {}
+    for n, P in enumerate(B.P):
+        S = [l for l in P if l['horiz'] and not l.get('running') and l.get('role') != 'math']; pr = [l for l in S if len(re.findall(r'[^\W\d_]{2,}', text(l))) > 4 and key(l) in body]; mid = W / 2
+        two = sum(l['x1'] < mid + 4 for l in pr) > 5 and sum(l['x0'] > mid - 6 for l in pr) > 5 or n and cols.get(n - 1); cols[n] = two; caps = [l for l in S if CAPT.match(text(l).strip())]
+        ed = (min((l['x0'] for l in pr), default=50), max((l['x1'] for l in pr), default=W - 50)); hd = max([l['bot'] for l in P if l.get('running') and l['y'] < .15 * H] + [20])
+        for l in caps:
+            if text(l).strip()[:3].lower() not in ('fig', 'obr'): continue
+            q = next((q for q in S if 0 < q['y'] - l['y'] < 1.4 * l['size'] and abs(q['x0'] - l['x0']) < 25), l); a0, a1 = min(l['x0'], q['x0']), max(l['x1'], q['x1'])      # a caption that crosses the middle belongs to both columns
+            x0, x1 = ed if not two or a0 < mid - 12 < mid + 12 < a1 else (ed[0], mid - 2) if a1 < mid + 12 else (mid + 2, ed[1])
+            top = max([p['bot'] for p in pr + [c for c in caps if c is not l] if p['bot'] < l['top'] and p['x0'] < x1 - 5 and p['x1'] > x0 + 5 and p['x1'] - p['x0'] > .5 * min(x1 - x0, (ed[1] - ed[0]) / (2.3 if two else 1))] + [hd]); top = max([top] + [p['bot'] for p in S if key(p) in body and top - 3 < p['top'] < top + .6 * p['size'] and x0 - 5 < p['x0'] and p['x1'] < x1 + 5]); rc = pymupdf.Rect(x0 - 4, top + 3, x1 + 4, l['top'] - 1)
+            if rc.height < 40: continue
+            ink = [pymupdf.Rect(i['bbox']) for i in B.d[n].get_image_info()] + [x['rect'] for x in B.d[n].get_drawings()]
+            if any((k & rc).height > 8 or (k & rc).width > 30 for k in ink if k.intersects(rc)): cfg['image_regions'].append(dict(page=n, clip=[round(v, 1) for v in rc], alt=text(l).strip()[:200])); Z = [z for z in Z if z[0] != n or abs(z[1] & rc) < .3 * abs(z[1])]
+    for n, r in Z:
+        cp = sorted([l for l in B.P[n] if CAPT.match(text(l).strip()) and text(l).strip()[:3].lower() not in ('fig', 'obr') and l['bot'] > r.y0 - 70 and l['top'] < r.y1 + 45 and l['x0'] < r.x1 and l['x1'] > r.x0], key=lambda l: l['top'] - r.y1 + 30 if l['top'] > r.y1 - 3 else abs(r.y0 - l['bot']))
+        cfg['image_regions'].append(dict(page=n, clip=[round(v, 1) for v in r], alt=text(cp[0]).strip()[:200] if cp else 'Table'))
+def maths(cf, pages=None, every=False):
+    """math.json with all formulas; numbered pictures of those without a transcript, or whole pages with frames"""
+    c = json.load(open(cf, encoding='utf8')); wd = os.path.dirname(os.path.abspath(cf))
+    if not c.get('math'): sys.exit('"math": true is not in book.json')
+    B = Build(cf, keep=True); F = B.F; [B.figures(n, B.P[n], 300, draw=False) for n in range(len(B.P))]; hid = {id(l['eq']) for P in B.P for l in P if l.get('eq') and l.get('inpic')}
+    F.save(); os.makedirs(f'{wd}/math', exist_ok=True)
+    if pages: N = [int(p) for p in pages.split(',')]; print(F.pages(N, f'{wd}/math/pages.png')); return
+    I = [it for it in F.items if it['kind'] == 'display' and not it.get('skip') and id(it) not in hid and c['start_page'] <= it['page'] <= c['end_page'] and (every or not it['tex'])]
+    S = F.sheets(I); d, t, i, p = F.count(); print(f'{d} formulas on {p} pages, {t} transcribed, {i} fractions and roots inside lines'); print(f'to read: {len(I)}', *S, sep='\n  '); print('Write the TeX into "tex" of the same id in', f'{wd}/math.json')
 def styles(cf, B=None):
-    c = json.load(open(cf, encoding='utf8')); B = B or Book(c['pdf']); cnt = C(); ex = {}
+    c = json.load(open(cf, encoding='utf8')); B = B or Book(c['pdf'], c, os.path.dirname(os.path.abspath(cf))); cnt = C(); ex = {}
     for n, P in enumerate(B.P):
         for l in P:
-            if not l.get('running'): k = key(l); cnt[k] += 1; ex.setdefault(k, []).append(f'p{n}:{text(l).strip()[:38]}')
+            if not l.get('running') and l.get('role') != 'math': k = key(l); cnt[k] += 1; ex.setdefault(k, []).append(f'p{n}:{text(l).strip()[:38]}')
     for k, v in cnt.most_common(): e = ex[k]; print(f"{c['styles'].get(k, '?'):8} {k:38} {v:5} lines  " + ' / '.join(e[i] for i in sorted({0, len(e) // 2, len(e) - 1})))
 
 # ---------------------------------------------------------------- building
+HEAD = re.compile(r'(\d+(?:\.\d+)*\.?|[A-H](?:\.\d+)+\.?|[A-H]\.?|[IVX]+\.)\s+(?=[^\W\d_])')
+CAPT = re.compile(r'(Fig|FIG|Figure|FIGURE|Table|TABLE|Tab|Algorithm|Obr|Obrázek|Tabulka)\.?\s*(\d+|[IVX]+)\s*(?:[.:|]|$|(?=\())')
+THEOREM = re.compile(r'(Theorem|Lemma|Proposition|Corollary|Definition|Remark|Example|Proof|Claim|Conjecture|Assumption|Věta|Lemma|Tvrzení|Důsledek|Definice|Poznámka|Příklad|Důkaz)\b', re.I)
 class Text:
     def __init__(s, B): s.r = []; s.B = B
     def plain(s): return re.sub('\x00.*?\x00', '', ''.join(t for t, _ in s.r))
@@ -164,7 +221,9 @@ class Text:
         for t, f in m:
             t = esc(re.sub(r'\s+', ' ', t)); t = re.sub(r'(\. ){2,3}\.', lambda k: k.group(0).replace(' ', '\u00a0'), t)
             c = t.strip(' '); a = ' ' if t[:1] == ' ' else ''; z = ' ' if t[-1:] == ' ' and c else ''
-            if re.sub('\x00.*?\x00', '', c):
+            if re.sub('\x00[^M].*?\x00', '', c):
+                if 'p' in f: c = f'<sup>{c}</sup>'
+                if 'q' in f: c = f'<sub>{c}</sub>'
                 if 's' in f: c = '\x00R' + c + '\x00' if re.fullmatch(r'\d{1,3}', c) else f'<sup>{c}</sup>'
                 if 'c' in f: c = f'<span class="sc">{c}</span>'
                 if 'i' in f: c = f'<em>{c}</em>'
@@ -181,14 +240,20 @@ def clean_jpeg(b):
     return b[:2] + b'\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00' + b''.join(x for m, x in Q if m not in (0xe0, 0xe1, 0xed)) + b[p:]
 
 class Build(Book):
-    def __init__(s, cf):
-        s.c = c = json.load(open(cf, encoding='utf8')); s.wd = os.path.dirname(os.path.abspath(cf)); super().__init__(c['pdf'])
-        s.out = f'{s.wd}/out'; shutil.rmtree(s.out, ignore_errors=True)
-        for p in ('META-INF', 'OEBPS/text', 'OEBPS/images', 'OEBPS/css'): os.makedirs(f'{s.out}/{p}')
+    def __init__(s, cf, keep=False):
+        s.c = c = json.load(open(cf, encoding='utf8')); s.wd = os.path.dirname(os.path.abspath(cf)); super().__init__(c['pdf'], c, s.wd)
+        s.out = f'{s.wd}/out'
+        if not keep: shutil.rmtree(s.out, ignore_errors=True)
+        for p in ('META-INF', 'OEBPS/text', 'OEBPS/images', 'OEBPS/css'): os.makedirs(f'{s.out}/{p}', exist_ok=keep)
         s.rep = []; own = c.get('labels', {}); s.lab = {**LABELS['en'], **LABELS.get(re.split('[-_]', c['language'].lower())[0], {}), **own}
         if set(own) - set(LABELS['en']): s.note('LABELS unknown:', ', '.join(sorted(set(own) - set(LABELS['en']))), '| known:', ', '.join(LABELS['en']))
         s.cword = c.get('chapter_word', s.lab['chapter']); s.nhead = '|'.join(['notes', 'poznámky', re.escape(s.lab['notes'])])      # printed heading of the notes: ours replaces it
-        s.split_captions(); s.layout_roles(); s.W = C(); s.img = {}; s.docs = []; s.hyph = {}; s.src = C()
+        
+        for q in c.get('line_roles', []):
+            r = pymupdf.Rect(q['clip'])
+            for l in s.P[q['page']]:
+                if l.get('role') != 'math' and r.contains(pymupdf.Point((l['x0'] + l['x1']) / 2, (l['top'] + l['bot']) / 2)): l['role'] = q['role']; l.pop('running', None)
+        s.split_captions(); s.layout_roles(); s.bib = {}; s.article_roles(); s.W = C(); s.img = {}; s.docs = []; s.hyph = {}; s.src = C()
         for P in s.P:
             for l in P:
                 w = re.findall(r"[^\W_]+(?:-[^\W_]+)*", text(l).rstrip())
@@ -277,6 +342,99 @@ class Build(Book):
         j = s.W[(al + b).lower()]; h = s.W[f'{al}-{b}'.lower()]; k = h > j
         if not j and not h: s.hyph[q] = 'joined (word seen nowhere else)' 
         return k
+    # ---- papers
+    def article_roles(s):
+        """"article": numbered headings, captions, theorems and references are known by their words, not by their style"""
+        c = s.c
+        if not c.get('article'): return
+        P0 = s.P[c['start_page']]; hd = [i for i, l in enumerate(P0) if l.get('role') == 'h1' and not l.get('running')]
+        if hd and hd[0]:      # a line over the title goes under it
+            pre = [l for l in P0[:hd[0]] if l['horiz'] and not l.get('running') and l.get('role') != 'math']; ids = set(map(id, pre)); [l.update(role='author') for l in pre]
+            s.P[c['start_page']] = [l for l in P0[:hd[0]] if id(l) not in ids] + P0[hd[0]:hd[-1] + 1] + pre + P0[hd[-1] + 1:]
+        rng = [n for n in range(c['start_page'], c['end_page'] + 1)]; Q = []; ro = False
+        for n in rng:
+            for l, k in s.order([l for l in s.P[n] if l['horiz'] and not l.get('running')], s.d[n].rect): Q.append((n, k, l))
+        for i, (n, k, l) in enumerate(Q):
+            t = text(l).strip(); r = s.role(l, n); bold = bool(l['runs']) and all('b' in st or not x.strip() or re.fullmatch('\x00.*\x00', x) for x, st in l['runs'])
+            if r in ('h1', 'h2', 'h3') or (bold or t.isupper() and re.match(r'\d+\.\d', t)) and len(t) < 90 and r == 'body' and HEAD.match(t):
+                m = HEAD.match(t); ro = ro or bool(re.match(r'I\.\s', t))
+                if m: d = m.group(1).rstrip('.').count('.'); l['role'] = 'h3' if d > 1 else 'h2' if d == 1 or ro and re.fullmatch(r'[A-H]\.?', m.group(1)) else 'h1'
+            if re.fullmatch(r'(\d+\.?\s*)?(abstract|abstrakt|summary|souhrn)[.:]?', t, re.I): l['role'] = 'h2'
+            elif re.fullmatch(r'(references|bibliography|literatura|seznam literatury|references and notes|acknowledge?ments?|poděkování|appendix)', t, re.I) and (bold or r[0] == 'h' or t.isupper()): l['role'] = 'h1'
+            if THEOREM.match(t) and l['runs'] and s.role(l, n) == 'body' and (set(l['runs'][0][1]) & set('bic') or l['runs'][0][0].strip().isupper()): l['thm'] = True
+        i = 0
+        while i < len(Q):      # captions: from "Figure 3." to the first wider gap
+            n, k, l = Q[i]; i += 1
+            if s.role(l, n) not in ('body', 'note', 'quote', 'caption') or not CAPT.match(text(l).strip()): continue
+            l['role'] = 'caption'; l['cap0'] = True; g = None
+            while i < len(Q):
+                m, kk, q = Q[i]; d = q['y'] - l['y']
+                if q.get('role') == 'math' or m != n or kk != k or abs(q['size'] - l['size']) > .6 or CAPT.match(text(q).strip()) or not 0 < d < (1.12 * g if g else 1.4 * l['size']): break
+                q['role'] = 'caption'; g = max(g or 0, d); l = q; i += 1
+            if g: [q.update(role='caption') for m, kk, q in Q if m == n and kk != k and 0 < q['y'] - l['y'] < 1.12 * g and abs(q['size'] - l['size']) < .6 and abs(q['x0'] - l['x0']) < 4 and q['x1'] < l['x1'] and q.get('role') != 'math' and not CAPT.match(text(q).strip())]      # its short last line, taken for a line of the column
+        R = next((i for i in range(len(Q) - 1, -1, -1) if re.fullmatch(r'(\d+\.?\s*)?(references|bibliography|literatura|seznam literatury|references and notes)', text(Q[i][2]).strip(), re.I)), None)
+        E = [(i, int(m.group(1) or m.group(2))) for i, (n, k, l) in enumerate(Q) for m in [re.match(r'\s*(?:\[(\d{1,3})\]|(\d{1,3})\.\s)', text(l))] if m and (R is None or i > R) and l.get('role') != 'math']
+        best = []
+        for a, (i, v) in enumerate(E):      # the longest list 1, 2, 3...
+            if v != 1: continue
+            run = [i]; w = 1
+            for j, u in E[a + 1:]:
+                if u == w + 1: run.append(j); w = u
+            if len(run) >= len(best): best = run
+        if len(best) > (2 if R is not None else 7): a = best[0]; new = {i: j + 1 for j, i in enumerate(best)}
+        elif R is not None: a = R + 1; new = None
+        else: return
+        pv = None; X = collections.defaultdict(list); [X[n, k].append(l['x0']) for n, k, l in Q[a:] if s.role(l, n)[0] != 'h']; hang = sum(l['x0'] > min(X[n, k]) + 4 for n, k, l in Q[a:] if (n, k) in X) > .2 * (len(Q) - a)
+        for i in range(a, len(Q)):
+            n, k, l = Q[i]; r = s.role(l, n)
+            if r[0] == 'h' or r in ('caption', 'math'):
+                if r[0] == 'h' and i > a: break
+                continue
+            same = pv and pv[0] == n and pv[1] == k; d = l['y'] - pv[2]['y'] if same else 0
+            if new and i > best[-1] and same and d > 1.7 * l['size']: break
+            l['role'] = 'bib'
+            if new and i in new: l['new'] = new[i]
+            elif not new and (l['x0'] <= min(X[n, k]) + 4 if hang else not pv or same and d > 1.35 * l['size'] or re.search(r'\.\s*$', text(pv[2])) and pv[2]['x1'] < max(q['x1'] for m, kk, q in Q[a:] if m == n and kk == k) - 12): l['new'] = None
+            pv = n, k, l
+    def links(s, D):
+        """[12], Eq. (3), Fig. 2 in the text -> links"""
+        if s.F: s.F.anchors()
+        if not s.F and not s.c.get('article'): return
+        eq = {}; fg = {}; n = C()
+        for f, t, b, H in D:
+            for m in re.finditer('\x00M(\\d+)\x00', b):
+                it = s.F.items[int(m.group(1))]
+                for k, a in s.F.link.items():
+                    if it.get('anchor') == a: eq[k] = f'{f}#{a}'
+            if s.c.get('article'):
+                for m in re.finditer(r'(?s)<figure id="([^"]+)">(?:(?!</figure>).)*?<figcaption>(.*?)</figcaption>', b):
+                    q = CAPT.match(re.sub('<[^>]+>|\x00.*?\x00', '', m.group(2)).strip())
+                    if q: fg.setdefault((q.group(1)[:3].lower(), q.group(2)), f'{f}#{m.group(1)}')
+        bib = {str(k): f'c{v:02d}.xhtml#bib{k}' for k, v in s.bib.items()}; a = lambda u, t, k: (n.update([k]), f'<a href="{u}">{t}</a>')[1]
+        def txt(t):
+            if bib: t = re.sub(r'\[(\d{1,3}(?:\s*[,;–-]\s*\d{1,3})*)\]', lambda m: '[' + re.sub(r'\d+', lambda q: a(bib[q.group(0)], q.group(0), 'citations') if q.group(0) in bib else q.group(0), m.group(1)) + ']', t)
+            if eq: t = re.sub(r'(?i)(\b(?:eqs?\.?|equations?|rovnic\w*|vztah\w*|formulas?|formulae|inequality|inequalities|from|by|in|and|or|using|with|see|to|of|into)\s*|[,–-]\s*)\(([^()\s]{1,8})\)', lambda m: f'{m.group(1)}({a(eq[m.group(2)], m.group(2), "formulas")})' if m.group(2) in eq else m.group(0), t)
+            if fg: t = re.sub(r'\b(Fig|Table|Tab|Algorithm|Obr|Tabulk|FIG|TABLE)(s?\.?|ures?|URE|áz\w+|\w{1,2})\s*(\d+|[IVX]+)\b', lambda m: a(fg[m.group(1)[:3].lower(), m.group(3)], m.group(0), 'figures') if (m.group(1)[:3].lower(), m.group(3)) in fg else m.group(0), t)
+            return t
+        for q in D:
+            o = []; no = 0
+            for w in re.split(r'(<[^>]+>|\x00[^\x00]*\x00)', q[2]):
+                if w[:1] == '<':
+                    if re.match(r'<(a|figcaption|h[1-6])\b', w): no += 1
+                    elif re.match(r'</(a|figcaption|h[1-6])>', w): no -= 1
+                    elif w.startswith('<p'): no = 9 if 'class="bib"' in w else 0
+                    elif w == '</p>': no = 0
+                o.append(w if w[:1] in ('<', '\x00') or no else txt(w))
+            q[2] = ''.join(o)
+        if s.c.get('article'): s.note('LINKS made:', ', '.join(f'{v} {k}' for k, v in n.items()) or 'none', '| references', len(s.bib), '| numbered formulas', len(eq), '| figures and tables', len(fg))
+    def formula_report(s, imgs):
+        F = s.F; d, t, i, p = F.count(); lost = F.save(); ok = sum(1 for it in F.items if it['kind'] == 'display' and it['tex'] and not it.get('skip') and F.ml(it))
+        s.note(f'FORMULAS: {d} on lines of their own on {p} pages ({len(imgs)} pictures in the book), {i} fractions and roots inside lines | transcribed {t}, of them good {ok}')
+        for it in F.items:
+            if it.get('skip'): continue
+            if it.get('bad'): s.note('FORMULA stays a picture,' if it['kind'] == 'display' else 'FORMULA stays in one line,', it['id'], it['bad'])
+            if it['kind'] == 'display' and it.get('words', 0) > 2 and not it.get('tex'): s.note('FORMULA with many words, maybe text, page', it['page'], it['id'])
+        if lost: s.note('FORMULA decisions in math.json that fit no place in the PDF any more:', lost)
     # ---- images
     def store(s, im, name, frac=1):
         """frac = share of the text column in print. Small pictures get transparent side margins, so that
@@ -305,7 +463,7 @@ class Build(Book):
             b = clean_jpeg(r['image'])
             open(f'{s.out}/OEBPS/images/{name}.jpg', 'wb').write(b); s.img[name + '.jpg'] = im.size; return name + '.jpg'
         return s.store(im, name, frac)
-    def figures(s, n, L, col):
+    def figures(s, n, L, col, draw=True):
         """-> [(y, [names], rect)], lines swallowed by pictures are flagged"""
         pg = s.d[n]; R = pg.rect; F = []; k = 0; A = abs(R)
         for q in [x for x in s.c['image_regions'] if x['page'] == n]:
@@ -318,7 +476,7 @@ class Build(Book):
                     if not x.is_empty and abs(x) < .9 * A: r |= x
                 r = (r + (-3, -3, 3, 3)) & R
             k += 1; w = (r.height if q.get('rot') else r.width) / col
-            F.append(dict(rect=r, name=s.render(n, r, f'p{n}-{k}', min(1, q.get('frac', w)), q.get('rot', 0), png=not q.get('photo')), alt=q.get('alt'), cap=q.get('caption')))
+            F.append(dict(rect=r, name=draw and s.render(n, r, f'p{n}-{k}', min(1, q.get('frac', w)), q.get('rot', 0), png=not q.get('photo')), alt=q.get('alt'), cap=q.get('caption')))
         for q in [x for x in s.c['html_regions'] if x['page'] == n]:      # hand-written HTML (tables) instead of the printed area
             F.append(dict(rect=pymupdf.Rect(q['clip']), html=open(os.path.join(s.wd, q['file']), encoding='utf8').read()));
         def hit(r): return any(abs(r & f['rect']) > .5 * abs(r) for f in F)
@@ -332,10 +490,10 @@ class Build(Book):
             r = pymupdf.Rect(i['bbox']) & R
             if r.is_empty or r.width < 24 or r.height < 24 or hit(r) or i['xref'] in s.c['drop_images']: continue
             over = [l for l in L if pymupdf.Rect(l['x0'], l['top'], l['x1'], l['bot']) in r + (-1, -1, 1, 1)]; k += 1
-            if abs(r) > .85 * A and sum(len(text(l)) for l in over) > 400: s.note('BACKGROUND image ignored, page', n); continue
+            if abs(r) > .85 * A and sum(len(text(l)) for l in over) > 400: draw and s.note('BACKGROUND image ignored, page', n); continue
             cp = [l['top'] for l in L if s.role(l, n) in ('caption', 'credit') and r.y0 + .6 * r.height < l['top'] < r.y1 - 2 and l['x0'] < r.x1 and l['x1'] > r.x0]
             if cp: r = pymupdf.Rect(r.x0, r.y0, r.x1, min(cp) - 1)      # picture frame is larger than the visible part and runs under its caption
-            frac = min(1, r.width / col); nm = s.render(n, r, f'p{n}-{k}', frac, png=False) if over or cp or i.get('strips') else s.raw(n, i, f'p{n}-{k}', frac)
+            frac = min(1, r.width / col); nm = draw and (s.render(n, r, f'p{n}-{k}', frac, png=False) if over or cp or i.get('strips') else s.raw(n, i, f'p{n}-{k}', frac))
             F.append(dict(rect=r, name=nm))
         # white, unstroked shapes are invisible page frames, not figures
         vis = [x for x in pg.get_drawings() if x.get('color') not in (None, (1, 1, 1)) or x.get('fill') not in (None, (1, 1, 1))]
@@ -345,9 +503,9 @@ class Build(Book):
             if r.width < .3 * R.width or r.height < .08 * R.height or abs(r) > .9 * A or hit(r): continue
             ins = [l for l in L if pymupdf.Rect(l['x0'], l['top'], l['x1'], l['bot']) in r + (-3, -3, 3, 3)]
             if sum(len(text(l)) for l in ins if s.role(l, n) in ('body', 'note', 'quote')) > 250:
-                if len(ins) < .7 * len(L): s.note('BOXED text or table kept as text, check page', n, [round(v) for v in r])
+                if len(ins) < .7 * len(L): draw and s.note('BOXED text or table kept as text, check page', n, [round(v) for v in r])
                 continue
-            k += 1; F.append(dict(rect=r + (-3, -3, 3, 3), name=s.render(n, r + (-3, -3, 3, 3), f'p{n}-{k}', min(1, r.width / col)))); s.note('VECTOR figure rendered as image, check page', n, [round(v) for v in r])
+            k += 1; F.append(dict(rect=r + (-3, -3, 3, 3), name=draw and s.render(n, r + (-3, -3, 3, 3), f'p{n}-{k}', min(1, r.width / col)))); draw and s.note('VECTOR figure rendered as image, check page', n, [round(v) for v in r])
         for l in L:
             if any(pymupdf.Rect(l['x0'], l['top'], l['x1'], l['bot']) in f['rect'] + (-3, -3, 3, 3) for f in F): l['inpic'] = True
         return F
@@ -384,7 +542,7 @@ class Build(Book):
             col = max(40, max((l['x1'] for l in bl), default=R.width) - min((l['x0'] for l in bl), default=0)); s.marks.append(n)
             F = s.figures(n, L, col); L = [l for l in L if not l.get('inpic')]
             for l in [l for l in L if not l['horiz']]: s.note('ROTATED text dropped, use image_regions, page', n, text(l)[:40])
-            L = [l for l in L if l['horiz'] and s.role(l, n) != 'skip']
+            L = [l for l in L if l['horiz'] and s.role(l, n) != 'skip']; s.aft = s.F is not None and getattr(s, 'aft', False); pr = None
             for f in F: f['caps'] = []
             H = lambda l: f['rect'].x0 - 40 < (l['x0'] + l['x1']) / 2 < f['rect'].x1 + 40
             rest = []; last = None; pc_ = None
@@ -398,7 +556,7 @@ class Build(Book):
             for k in (0, 1, 2):
                 X = C(round(l['x0']) for l, q in items if q == k and s.role(l, n) == 'body'); 
                 if X: m = X.most_common(1)[0][1]; left[k] = min(x for x, v in X.items() if v >= max(2, .35 * m)) if m > 1 else min(X)
-            if 0 in left and left[0] > mg.get(n % 2, left[0]) + 8: left[0] = mg[n % 2]      # page made mostly of an indented list
+            if 0 in left and left[0] > mg.get(n % 2, left[0]) + 8 and not (c.get('article') and 1 in left): left[0] = mg[n % 2]      # page made mostly of an indented list
             right = {k: max((l['x1'] for l, q in items if q == k and s.role(l, n) == 'body'), default=0) for k in (0, 1, 2)}
             gaps = [b[0]['y'] - a[0]['y'] for a, b in zip(items, items[1:]) if a[1] == b[1] and 0 < b[0]['y'] - a[0]['y'] < 40]; lead = C(round(g) for g in gaps).most_common(1)[0][0] if gaps else 14
             W = {}                             # text beside a picture has its own edges
@@ -414,6 +572,13 @@ class Build(Book):
                 nx = next((q for q, kk in items[j + 1:j + 2] if kk == k), None)
                 while ys and ys[0][0] <= l['y'] and k != 2 or ys and k == 0 and ys[0][0] <= l['y']: s.fig(n, ys.pop(0)[1])
                 r = 'index' if idx and s.role(l, n) in ('body', 'note', 'quote') else s.role(l, n); t = text(l).strip(); gap = l['y'] - prev['y'] if prev and pc == k else 0; runs = [list(x) for x in l['runs']]
+                if r == 'math':
+                    if pr == 'footnote' and s.fn or s.kind == 'note': l['eq']['flat'] = True; (s.fn[-1]['t'] if pr == 'footnote' else s.t).add(runs); prev = l; continue
+                    if s.held: s.settle()
+                    s.nofl = True; s.close(); s.nofl = False      # pictures wait until the paragraph is really over
+                    if not s.sec: s.section(c['title'], n)
+                    s.sec[-1]['out'].append(('raw', ''.join(f'<div>\x00P{m}\x00</div>\n' for m in s.take()) + runs[0][0])); s.aft = True; prev = None; continue
+                pr = r
                 if r == 'footnote': s.foot(t, runs, n); continue
                 if s.held and (r != 'note' or n in s.endp or CHAP.fullmatch(t)):      # text after a numbered note
                     if r in ('body', 'quote') and n not in s.endp and not CHAP.fullmatch(t): prev, pc = s.resume(n); gap = l['y'] - prev['y'] if prev and pc == k else 0
@@ -435,6 +600,9 @@ class Build(Book):
                     else: s.start(r, runs, n)
                 elif r == 'chapnum': s.close(); s.chap = (s.chap + ' ' + t).strip()
                 elif r == 'author': s.start('author', runs, n)
+                elif r == 'bib':
+                    if 'new' in l or s.kind != 'bib': s.start('bib', runs, n); s.t.no = l.get('new')
+                    else: s.t.add(runs, s.take())
                 elif any(q['page'] == n and q['clip'][1] <= l['y'] <= q['clip'][3] for q in c.get('verse_regions', [])):      # keep printed lines
                     if s.kind == 'verse' and 0 < gap < 1.25 * s.ql.get(l['size'], lead): s.t.r.append(['\x00B\x00', '']); s.t.add(runs, s.take())
                     else: s.start('verse', runs, n)
@@ -465,10 +633,10 @@ class Build(Book):
                 elif s.kind == 'hang' and s.hx and abs(l['x0'] - s.hx) < 3 and (not prev or gap < 1.5 * lead) and not ITEM.match(t): s.t.add(runs, s.take())
                 elif r != 'quote' and nx and not BUL.match(t) and (ITEM.match(t) or s.kind != 'p' or re.search(r'[.!?:,]\W*\d*$', s.t.plain())) and s.role(nx, n) == r and l['x0'] - (edge(l, k)[0] or l['x0']) > .7 * l['size'] and id(l) not in W and 7 < nx['x0'] - l['x0'] < 60 and nx['y'] - l['y'] < 1.2 * lead and not ITEM.match(text(nx)): s.start('hang', runs, n); s.hx = nx['x0']
                 else: s.para('quote' if r == 'quote' else 'p', l, runs, n, gap, lead, *edge(l, k), prev, edge(prev, k) if prev and pc == k else None)
-                prev = l; pc = k
+                prev = l; pc = k; s.aft = False
             for _, f in ys: s.fig(n, f)
         s.settle(); s.close(); s.flush()
-    hx = None; dropcap = ''; notenum = 0; lev = 0
+    hx = None; dropcap = ''; notenum = 0; lev = 0; aft = False; nofl = False
     def take(s): m = [n for n in s.marks if n not in s.inhtml]; s.marks = []; return m      # pages anchored inside hand-written HTML are left out
     def cut(s, T, k):
         while k > 0 and T.r:
@@ -476,6 +644,10 @@ class Build(Book):
             q = T.r[0][0]; T.r[0][0] = q[k:]; k -= len(q)
             if not T.r[0][0]: T.r.pop(0)
     def nextnote(s, v):
+        if s.c.get('article') and not s.dest:      # numbered through the paper, the first ones may be * and †
+            p = getattr(s, 'lastart', 0); ok = p < v <= p + (3 if p else 9)
+            if ok: s.lastart = v
+            return ok
         p = s.ns()['lastnote'] if s.sec else 0; return v == p + 1 or v == 1 and not s.dest or p < v <= p + 3
     def ns(s): return s.dest or s.sec[-1]      # section that gets the notes: endnotes at the back go to their chapter
     def foot(s, t, runs, n):      # *, † notes at the foot of the page; the paragraph above goes on
@@ -515,14 +687,16 @@ class Build(Book):
             if prev and pe and abs(l['y'] - prev['y']) < 1 and l['x0'] > prev['x1'] and kind == 'p': cont = True      # loosely set words of one row
         if cont and s.kind == kind == 'quote' and prev and gap > 1.15 * s.pitch(n, l['size'], lead) and p[-1:] != '-': cont = False
         if kind == 'quote' and prev and re.match('[—–]', t) and l['x0'] - prev['x0'] > 12: cont = False      # attribution
-        if l.get('new') and kind == 'quote': cont = False
+        if l.get('new') and kind == 'quote' or l.get('thm'): cont = False
         if cont: s.t.add(runs, s.take())
         else:
-            if t[:1].islower() and kind == 'p' : s.note('PARAGRAPH starts lowercase, page', n, t[:60])
-            s.start(kind, runs, n)
+            go = s.aft and kind == 'p' and (t[:1].islower() or off < .7 * l['size'])      # the sentence goes on after a formula
+            if t[:1].islower() and kind == 'p' and not go: s.note('PARAGRAPH starts lowercase, page', n, t[:60])
+            s.start(kind, runs, n); s.t.cls = 'thm' if l.get('thm') else 'cont' if go else ''
     def pitch(s, n, z, lead):      # line pitch of quoted text: the tightest on the page, since notes of the same size may be set looser
         g = [b['y'] - a['y'] for a, b in zip(s.P[n], s.P[n][1:]) if a['size'] == b['size'] == z and z * .9 < b['y'] - a['y'] < z * 1.7]
         if not g: return s.ql.get(z, lead)
+        if s.c.get('article') and len(g) > 4: return sorted(g)[len(g) // 2]
         g = sorted(v for v in g if v < 1.15 * min(g)); return min(g[len(g) // 2], s.ql.get(z, lead))      # middle of the tight group: baselines may jitter
     def section(s, title, n):
         s.sec.append(dict(title=title, n=n, out=[], notes=[], lastnote=0, heads=[])); return s.sec[-1]
@@ -540,11 +714,16 @@ class Build(Book):
             i = f"s{len(x['heads']) + 1}"; h = T.html(nob=True); x['heads'].append((int(k[1]), i, re.sub('<.*?>|\x00.*?\x00', '', h))); x['out'].append(('raw', f'<{k} id="{i}">{h}</{k}>'))
         elif k == 'index': x['out'].append(('index', f'<p class="ix{s.lev}">{T.html()}</p>'))
         elif k == 'capt': x['out'].append(('raw', f'<p class="tabcap">{T.html()}</p>')); s.note('CAPTION without a picture, page', T.n, T.plain()[:60])
+        elif k == 'bib':
+            no = getattr(T, 'no', None); a = ''
+            if no and no not in s.bib: s.bib[no] = len(s.sec); a = f' id="bib{no}"'
+            x['out'].append(('raw', f'<p class="bib"{a}>{T.html()}</p>'))
+        elif k == 'p' and getattr(T, 'cls', ''): x['out'].append(('raw', f'<p class="{T.cls}">{T.html()}</p>'))
         elif k == 'quote' and re.match('[—–]', T.plain()): x['out'].append(('quote', f'<p class="attrib">{T.html()}</p>'))
         else: x['out'].append(({'p': 'raw', 'author': 'raw', 'hang': 'raw', 'sep': 'raw'}.get(k, k), {'p': '<p>%s</p>', 'author': '<p class="author">%s</p>', 'li': '<li>%s</li>', 'quote': '<p>%s</p>', 'verse': '<p class="verse">%s</p>', 'hang': '<p class="hang">%s</p>', 'sep': '<p class="sep">%s</p>'}[k] % T.html()))
         s.flush()
     def flush(s):
-        if s.figs and s.sec and not s.held: s.sec[-1]['out'] += [('raw', f) for f in s.figs]; s.figs = []
+        if s.figs and s.sec and not s.held and not s.nofl: s.sec[-1]['out'] += [('raw', f) for f in s.figs]; s.figs = []
     def fig(s, n, f):
         pre = ''.join(f'\x00P{m}\x00' for m in s.take()) if s.t is None and not s.held or s.kind in ('h1', 'h2', 'h3') else ''      # a page of pictures only: its page anchor goes with the picture, not to the next text (maybe another chapter)
         if 'html' in f:
@@ -584,7 +763,9 @@ class Build(Book):
                 v = int(m.group(1)); k = seen[v]; seen[v] += 1
                 if k < len(N[v]): q = N[v][k]; q['ref'] = 1; return f'<a epub:type="noteref" role="doc-noteref" id="r{q["id"]}" href="#{q["id"]}"><sup>{v}</sup></a>'
                 if N[v]: s.note('NOTE REF repeated, linked to the same note', fn, v); return f'<a epub:type="noteref" role="doc-noteref" href="#{N[v][-1]["id"]}"><sup>{v}</sup></a>'
-                s.note('NOTE REF without note', fn, v); return f'<sup>{v}</sup>'
+                if v in s.bib: return f'<a href="c{s.bib[v]:02d}.xhtml#bib{v}"><sup>{v}</sup></a>'      # raised numbers of the references
+                if not c.get('article') or x['notes']: s.note('NOTE REF without note', fn, v)
+                return f'<sup>{v}</sup>'
             b = re.sub('(?<![^\\W_])([A-Z]|[ckm]?m)\x00R(\\d)\x00', r'\1<sup>\2</sup>', b)      # C², m²: not a note
             b = re.sub('\x00R(\\d+)\x00', ref, b)
             FN = []
@@ -613,6 +794,10 @@ class Build(Book):
         def ixl(m): return f'{m.group(1)}<a href="{lab[m.group(2)]}#pg{m.group(2)}">{m.group(2)}{m.group(3) or ""}</a>' if m.group(2) in lab else m.group(0)
         for q in D:
             q[2] = re.sub(r'(?m)^<p class="ix\d">.*$', lambda m: re.sub(r'([,;:”).] ?(?:<em>|<strong>)?)(\d{1,4})([–-]\d{1,4}|[–-] ?<em>\d{1,4}</em>)?(?= ?[,;<n]|[.:]?$|[.:](?: |<)| ill)', ixl, m.group(0)), q[2])
+        s.links(D); word = s.lab['formula']; imgs = {}; raw = {q[0]: q[2] for q in D}
+        if s.F:
+            for q in D: q[2] = s.F.fill(q[2], 'image', word, imgs)
+            for f, it in imgs.items(): s.F.picture(it, f'{s.out}/OEBPS/images/{f}')
         front = []
         if c['cover']:
             im = Image.open(c['cover']).convert('RGB'); im.save(f'{s.out}/OEBPS/images/cover.jpg', quality=92); front.append(['cover.xhtml', s.lab['cover'], f'<div class="cover"><img src="../images/cover.jpg" alt="{html.escape(s.lab["cover"] + ": " + c["title"])}"/></div>', []])
@@ -625,31 +810,41 @@ class Build(Book):
         fr = [e for e, q in zip(ed, c['extra_docs']) if q.get('where', 'front') == 'front']; bk = [e for e, q in zip(ed, c['extra_docs']) if q.get('where') == 'back']
         toc = fr + D + bk; LC = esc(s.lab['contents']); con = f'<h1>{LC}</h1>\n<div class="contents">\n' + ''.join(f'<p class="c1"><a href="{f}">{esc(html.unescape(t))}</a></p>\n' + ''.join(f'<p class="c2"><a href="{f}#{i}">{esc(html.unescape(h))}</a></p>\n' for lv, i, h in H if lv == 2) for f, t, b, H in toc) + '</div>'
         docs = front + fr + [['contents.xhtml', s.lab['contents'], con, []]] + D + bk; lg = c['language']; T = lambda t: esc(html.unescape(t))
-        for f, t, b, H in docs:
-            open(f'{s.out}/OEBPS/text/{f}', 'w', encoding='utf8', newline='\n').write(f'<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="{lg}" xml:lang="{lg}">\n<head>\n<meta charset="utf-8"/>\n<title>{T(t)}</title>\n<link rel="stylesheet" type="text/css" href="../css/style.css"/>\n</head>\n<body>\n{b}\n</body>\n</html>\n')
-        css = os.path.join(s.wd, 'style.css'); shutil.copy(css if os.path.exists(css) else os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets', 'style.css'), f'{s.out}/OEBPS/css/style.css')
-        nav = ''; ncx = ''; k = 0; order = [q for q in docs if q[0] != 'cover.xhtml']
-        for f, t, b, H in order:
-            k += 1; h2 = [(i, h) for lv, i, h in H if lv == 2]; nav += f'<li><a href="text/{f}">{T(t)}</a>' + ('<ol>' + ''.join(f'<li><a href="text/{f}#{i}">{T(h)}</a></li>' for i, h in h2) + '</ol>' if h2 else '') + '</li>\n'
-            ncx += f'<navPoint id="n{k}" playOrder="{k}"><navLabel><text>{T(t)}</text></navLabel><content src="text/{f}"/>'
-            for i, h in h2: k += 1; ncx += f'<navPoint id="n{k}" playOrder="{k}"><navLabel><text>{T(h)}</text></navLabel><content src="text/{f}#{i}"/></navPoint>'
-            ncx += '</navPoint>\n'
-        pl = ''.join(f'<li><a href="text/{P[n]}#pg{s.label(n)}">{s.label(n)}</a></li>\n' for n in sorted(P)); w = lambda p, t: open(f'{s.out}/{p}', 'w', encoding='utf8', newline='\n').write(t)
-        w('OEBPS/nav.xhtml', f'<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="{lg}" xml:lang="{lg}">\n<head><meta charset="utf-8"/><title>{LC}</title></head>\n<body>\n<nav epub:type="toc" id="toc"><h1>{LC}</h1><ol>\n{nav}</ol></nav>\n<nav epub:type="landmarks" hidden="hidden"><ol><li><a epub:type="toc" href="text/contents.xhtml">{LC}</a></li><li><a epub:type="bodymatter" href="text/{D[0][0]}">{esc(s.lab["start"])}</a></li></ol></nav>\n<nav epub:type="page-list" hidden="hidden"><ol>\n{pl}</ol></nav>\n</body></html>')
-        uid = 'urn:uuid:' + str(uuid.uuid5(uuid.NAMESPACE_URL, f"{c['title']}|{c['authors']}|{c['revision']}"))   # bump revision so readers do not serve a cached copy
-        w('OEBPS/toc.ncx', f'<?xml version="1.0" encoding="utf-8"?>\n<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="{uid}"/></head><docTitle><text>{esc(c["title"])}</text></docTitle><navMap>\n{ncx}</navMap></ncx>')
-        man = ''.join(f'<item id="{f[:-6]}" href="text/{f}" media-type="application/xhtml+xml"/>\n' for f, *_ in docs)
-        for f in sorted(os.listdir(f'{s.out}/OEBPS/images')): man += f'<item id="img-{f.replace(".", "-")}" href="images/{f}" media-type="image/{"png" if f.endswith("png") else "jpeg"}"{" properties=" + chr(34) + "cover-image" + chr(34) if f == "cover.jpg" else ""}/>\n'
-        au = ''.join(f'<dc:creator id="a{i}">{esc(a)}</dc:creator><meta refines="#a{i}" property="role" scheme="marc:relators">{c["role"]}</meta>\n' for i, a in enumerate(au)); now = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-        w('OEBPS/content.opf', f'<?xml version="1.0" encoding="utf-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="{lg}">\n<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n<dc:identifier id="uid">{uid}</dc:identifier>\n<dc:title>{esc(c["title"] + (": " + c["subtitle"] if c["subtitle"] else ""))}</dc:title>\n{au}<dc:language>{lg}</dc:language>\n' + (f'<dc:publisher>{esc(c["publisher"])}</dc:publisher>\n' if c['publisher'] else '') + (f'<dc:date>{c["date"]}</dc:date>\n' if c['date'] else '') + f'<meta property="dcterms:modified">{now}</meta>\n' + ('<meta name="cover" content="img-cover-jpg"/>\n' if c['cover'] else '') + f'</metadata>\n<manifest>\n<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>\n<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>\n<item id="css" href="css/style.css" media-type="text/css"/>\n{man}</manifest>\n<spine toc="ncx">\n' + ''.join(f'<itemref idref="{f[:-6]}"/>\n' for f, *_ in docs) + f'</spine>\n<guide>' + (f'<reference type="cover" title="{html.escape(s.lab["cover"])}" href="text/cover.xhtml"/>' if c['cover'] else '') + f'<reference type="toc" title="{html.escape(s.lab["contents"])}" href="text/contents.xhtml"/><reference type="text" title="{html.escape(s.lab["start"])}" href="text/{D[0][0]}"/></guide>\n</package>')
-        w('META-INF/container.xml', '<?xml version="1.0"?>\n<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
-        ep = f'{s.wd}/book.epub'
-        with zipfile.ZipFile(ep, 'w') as z:
-            z.writestr(zipfile.ZipInfo('mimetype'), 'application/epub+zip')
-            for r, _, fs in os.walk(s.out):
-                for f in sorted(fs): q = os.path.join(r, f); z.write(q, os.path.relpath(q, s.out).replace('\\', '/'), zipfile.ZIP_DEFLATED)
+        def package(out, epub, docs, tag=''):
+            for f, t, b, H in docs:
+                open(f'{out}/OEBPS/text/{f}', 'w', encoding='utf8', newline='\n').write(f'<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="{lg}" xml:lang="{lg}">\n<head>\n<meta charset="utf-8"/>\n<title>{T(t)}</title>\n<link rel="stylesheet" type="text/css" href="../css/style.css"/>\n</head>\n<body>\n{b}\n</body>\n</html>\n')
+            css = os.path.join(s.wd, 'style.css'); shutil.copy(css if os.path.exists(css) else os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets', 'style.css'), f'{out}/OEBPS/css/style.css')
+            nav = ''; ncx = ''; k = 0; order = [q for q in docs if q[0] != 'cover.xhtml']
+            for f, t, b, H in order:
+                k += 1; h2 = [(i, h) for lv, i, h in H if lv == 2]; nav += f'<li><a href="text/{f}">{T(t)}</a>' + ('<ol>' + ''.join(f'<li><a href="text/{f}#{i}">{T(h)}</a></li>' for i, h in h2) + '</ol>' if h2 else '') + '</li>\n'
+                ncx += f'<navPoint id="n{k}" playOrder="{k}"><navLabel><text>{T(t)}</text></navLabel><content src="text/{f}"/>'
+                for i, h in h2: k += 1; ncx += f'<navPoint id="n{k}" playOrder="{k}"><navLabel><text>{T(h)}</text></navLabel><content src="text/{f}#{i}"/></navPoint>'
+                ncx += '</navPoint>\n'
+            pl = ''.join(f'<li><a href="text/{P[n]}#pg{s.label(n)}">{s.label(n)}</a></li>\n' for n in sorted(P)); w = lambda p, t: open(f'{out}/{p}', 'w', encoding='utf8', newline='\n').write(t)
+            w('OEBPS/nav.xhtml', f'<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="{lg}" xml:lang="{lg}">\n<head><meta charset="utf-8"/><title>{LC}</title></head>\n<body>\n<nav epub:type="toc" id="toc"><h1>{LC}</h1><ol>\n{nav}</ol></nav>\n<nav epub:type="landmarks" hidden="hidden"><ol><li><a epub:type="toc" href="text/contents.xhtml">{LC}</a></li><li><a epub:type="bodymatter" href="text/{D[0][0]}">{esc(s.lab["start"])}</a></li></ol></nav>\n<nav epub:type="page-list" hidden="hidden"><ol>\n{pl}</ol></nav>\n</body></html>')
+            uid = 'urn:uuid:' + str(uuid.uuid5(uuid.NAMESPACE_URL, f"{c['title']}|{c['authors']}|{c['revision']}{tag}"))   # bump revision so readers do not serve a cached copy
+            w('OEBPS/toc.ncx', f'<?xml version="1.0" encoding="utf-8"?>\n<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="{uid}"/></head><docTitle><text>{esc(c["title"])}</text></docTitle><navMap>\n{ncx}</navMap></ncx>')
+            man = ''.join(f'<item id="{f[:-6]}" href="text/{f}" media-type="application/xhtml+xml"{" properties=" + chr(34) + "mathml" + chr(34) if "<math " in b else ""}/>\n' for f, _, b, _ in docs)
+            for f in sorted(os.listdir(f'{out}/OEBPS/images')): man += f'<item id="img-{f.replace(".", "-")}" href="images/{f}" media-type="image/{"png" if f.endswith("png") else "jpeg"}"{" properties=" + chr(34) + "cover-image" + chr(34) if f == "cover.jpg" else ""}/>\n'
+            cr = ''.join(f'<dc:creator id="a{i}">{esc(a)}</dc:creator><meta refines="#a{i}" property="role" scheme="marc:relators">{c["role"]}</meta>\n' for i, a in enumerate(au)); now = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+            w('OEBPS/content.opf', f'<?xml version="1.0" encoding="utf-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="{lg}">\n<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n<dc:identifier id="uid">{uid}</dc:identifier>\n<dc:title>{esc(c["title"] + (": " + c["subtitle"] if c["subtitle"] else ""))}</dc:title>\n{cr}<dc:language>{lg}</dc:language>\n' + (f'<dc:publisher>{esc(c["publisher"])}</dc:publisher>\n' if c['publisher'] else '') + (f'<dc:date>{c["date"]}</dc:date>\n' if c['date'] else '') + f'<meta property="dcterms:modified">{now}</meta>\n' + ('<meta name="cover" content="img-cover-jpg"/>\n' if c['cover'] else '') + f'</metadata>\n<manifest>\n<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>\n<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>\n<item id="css" href="css/style.css" media-type="text/css"/>\n{man}</manifest>\n<spine toc="ncx">\n' + ''.join(f'<itemref idref="{f[:-6]}"/>\n' for f, *_ in docs) + f'</spine>\n<guide>' + (f'<reference type="cover" title="{html.escape(s.lab["cover"])}" href="text/cover.xhtml"/>' if c['cover'] else '') + f'<reference type="toc" title="{html.escape(s.lab["contents"])}" href="text/contents.xhtml"/><reference type="text" title="{html.escape(s.lab["start"])}" href="text/{D[0][0]}"/></guide>\n</package>')
+            w('META-INF/container.xml', '<?xml version="1.0"?>\n<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
+            ep = f'{s.wd}/{epub}'
+            with zipfile.ZipFile(ep, 'w') as z:
+                z.writestr(zipfile.ZipInfo('mimetype'), 'application/epub+zip')
+                for r, _, fs in os.walk(out):
+                    for f in sorted(fs): q = os.path.join(r, f); z.write(q, os.path.relpath(q, out).replace('\\', '/'), zipfile.ZIP_DEFLATED)
+            return ep
+        ep = package(s.out, 'book.epub', docs); mm = f'{s.wd}/out-mathml'; shutil.rmtree(mm, ignore_errors=True)
+        for f in (f'{s.wd}/book-mathml.epub',):
+            if os.path.exists(f): os.remove(f)
+        if s.F and any(it['tex'] and s.F.ml(it) for it in s.F.items if it['kind'] == 'display' and not it.get('skip')):      # second edition with real formulas
+            used = {}; two = [[f, t, s.F.fill(raw[f], 'mathml', word, used) if f in raw else b, H] for f, t, b, H in docs]; shutil.copytree(s.out, mm)
+            for f in set(imgs) - set(used): os.remove(f'{mm}/OEBPS/images/{f}')
+            print('->', package(mm, 'book-mathml.epub', two, '|mathml'), 'formulas as MathML')
         if not au: s.note('AUTHOR missing: take it from the title page')
         od = s.check_order(D)
+        if s.F: s.formula_report(imgs)
         # ---- report: what was dropped or guessed, plus a character-level comparison with the PDF
         keep = C(); dropped = C()
         for n in range(c['start_page'], c['end_page'] + 1):
@@ -657,9 +852,9 @@ class Build(Book):
             for l in s.P[n]:
                 if l.get('running') or l.get('inpic') or not l['horiz'] or s.role(l, n) == 'skip':
                     if not NUM.match(text(l).strip()): dropped[('inpic' if l.get('inpic') else 'running' if l.get('running') else 'skip') + ': ' + text(l).strip()[:70]] += 1
-                elif not l.get('nhead'): keep.update(ch for ch in text(l) if ch.isalpha())
+                elif not l.get('nhead'): keep.update(ch for ch in text(l) + ''.join(s.F.items[int(i)]['chars'] for r in l['runs'] for i in re.findall('\x00M(\\d+)\x00', r[0]) if s.F.items[int(i)]['kind'] == 'inline') if ch.isalpha() and (ch not in 'ˆˇ' or not s.F))
         tx = re.sub(r'(<section epub:type="(?:foot|end)notes"[^>]*>\n)<h2>.*?</h2>', r'\1', ''.join(q[2] for q in D))      # our own headings are not in the PDF
-        tx = html.unescape(re.sub('<[^>]+>', '', tx)); got = C(ch for ch in tx if ch.isalpha())
+        tx = html.unescape(re.sub('<[^>]+>', '', re.sub('<span class="eqno">.*?</span>', '', tx))); got = C(ch for ch in tx if ch.isalpha())
         a = keep - got; b = got - keep; head = [f'pages skipped: {s.skipped}', f'letters PDF {sum(keep.values())} EPUB {sum(got.values())} | only PDF {sum(a.values())} {dict(a.most_common(12))} | only EPUB {sum(b.values())} {dict(b.most_common(12))}',
             f'sections {len(D)}, headings {sum(len(q[3]) for q in D)}, pictures {len(s.img)}, notes {sum(len(x["notes"]) for x in s.sec)}, page anchors {len(P)}', od]
         tail = ['-- hyphens joined on a guess (check, move wrong ones to hyphen_keep): ' + ', '.join(sorted(s.hyph)), '-- dropped lines:'] + [f'{v}x {k}' for k, v in dropped.most_common()]
@@ -671,9 +866,9 @@ class Build(Book):
         L = []; at = 0; al = lambda t: ''.join(ch for ch in t.lower() if ch.isalpha())
         for n in range(s.c['start_page'], s.c['end_page'] + 1):
             if n in s.skipped: continue
-            Q = [q for l in s.P[n] if l['horiz'] and not l.get('running') and not l.get('inpic') and s.role(l, n) not in ('skip', 'note', 'footnote', 'caption', 'credit') for q in l.get('parts', [l])]
+            Q = [q for l in s.P[n] if l['horiz'] and not l.get('running') and not l.get('inpic') and s.role(l, n) not in ('skip', 'note', 'footnote', 'caption', 'credit', 'math') for q in l.get('parts', [l])]
             for q in sorted(Q, key=lambda q: q['seq']): t = al(text(q)); L.append((n, t, at, q)); at += len(t)
-        X = al(html.unescape(re.sub('<[^>]+>', '', re.sub(r'(?s)<section epub:type="(?:foot|end)notes".*?</section>|<figure.*?</figure>', '', '\n'.join(q[2] for q in D))))); F = []; lost = []
+        X = al(html.unescape(re.sub('<[^>]+>', '', re.sub(r'(?s)<section epub:type="(?:foot|end)notes".*?</section>|<figure.*?</figure>|<span class="(?:im|eqno)">.*?</span>', '', '\n'.join(q[2] for q in D))))); F = []; lost = []
         for n, t, e, q in L:
             if len(t) < 12: continue           # too short to be told apart
             a, z = X.rfind(t, 0, e + len(t)), X.find(t, e); v = [k for k in (a, z) if k >= 0]
@@ -707,6 +902,7 @@ class Build(Book):
 
 if __name__ == '__main__':
     sys.stdout.reconfigure(encoding='utf8'); a = sys.argv[1:]
-    if a[0] == 'init': init(a[1], a[2], a[a.index('--cover') + 1] if '--cover' in a else None)
+    if a[0] == 'init': init(a[1], a[2], a[a.index('--cover') + 1] if '--cover' in a else None, '--article' in a)
     elif a[0] == 'styles': styles(a[1])
+    elif a[0] == 'math': maths(a[1], a[a.index('--pages') + 1] if '--pages' in a else None, '--all' in a)
     else: b = Build(a[1]); b.flow(); b.write()

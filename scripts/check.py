@@ -1,17 +1,35 @@
 """Verify a built book and make the MOBI.   check.py WORKDIR [--no-mobi] [--shots c02,c05]
 epubcheck, Kindle conversion (only if Calibre is there), MOBI<->EPUB comparison, screenshots (WORKDIR/shots.png):
-top row = styled, bottom row = a reader that ignores the book's CSS, stretches pictures, dark theme."""
+top row = styled, bottom row = a reader that ignores the book's CSS, stretches pictures, dark theme.
+With transcribed formulas also WORKDIR/math/compare-NN.png: print on the left, MathML on the right."""
 import sys, os, re, io, glob, json, html, shutil, subprocess as sp, collections, contextlib, concurrent.futures as cf
 sys.stdout.reconfigure(encoding='utf8'); wd = os.path.abspath(sys.argv[1]).replace('\\', '/'); sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import tools; c = json.load(open(f'{wd}/book.json', encoding='utf8'))
 def need(n):
     p = getattr(tools, n)()
     if not p: raise RuntimeError(f'{n} is missing - run setup.sh')
     return p
-def epubcheck():
-    r = sp.run([need('java'), '-jar', need('epubcheck'), f'{wd}/book.epub'], capture_output=True, text=True, encoding='utf8', errors='replace', timeout=110); t = r.stdout + r.stderr
+def epubcheck(f='book.epub'):
+    r = sp.run([need('java'), '-jar', need('epubcheck'), f'{wd}/{f}'], capture_output=True, text=True, encoding='utf8', errors='replace', timeout=110); t = r.stdout + r.stderr
     if 'Messages:' not in t: raise RuntimeError('epubcheck gave no result: ' + t[-400:])
-    return 'epubcheck: ' + ' | '.join(x[:200] for x in t.split('\n') if re.match('Messages|ERROR|FATAL|WARN', x))[:1500]
+    return f'epubcheck {f}: ' + ' | '.join(x[:200] for x in t.split('\n') if re.match('Messages|ERROR|FATAL|WARN', x))[:1500]
 def tx(h): h = re.sub(r'(?s)<head>.*?</head>|<style.*?</style>|<title>.*?</title>|<\?xml.*?\?>', '', h); return re.sub(r'\s', '', html.unescape(re.sub('<[^>]+>', '', h)))
+def formulas_():
+    """print and transcript side by side, in the browser that makes the screenshots"""
+    import pymupdf, base64; from formulas import mathml
+    ch = tools.browser(); L = [i for i in json.load(open(f'{wd}/math.json', encoding='utf8')) if i.get('tex') and i['kind'] == 'display' and not i.get('skip')]
+    if '--formulas' in sys.argv: w = sys.argv[sys.argv.index('--formulas') + 1].split(','); L = [i for i in L if i['id'] in w]
+    if not ch: return 'no browser to compare the formulas'
+    d = pymupdf.open(c['pdf']); os.makedirs(f'{wd}/math', exist_ok=True); o = []; root = ['--no-sandbox'] if hasattr(os, 'geteuid') and os.geteuid() == 0 else []
+    for f in glob.glob(f'{wd}/math/compare-*'): os.remove(f)
+    def one(k):
+        G = L[k:k + 12]; h = '<meta charset="utf-8"><style>body{margin:0;font:15px sans-serif;width:1500px}div{display:flex;align-items:center;border-bottom:1px solid #ccc;height:148px;overflow:hidden}b{width:110px;color:#c00;font-weight:400;font-size:12px}i{width:680px}img{max-width:670px;max-height:140px}u{text-decoration:none;width:700px;font-size:21px}</style>'
+        for i in G:
+            r = pymupdf.Rect(i['clip']); z = min(2, 670 / r.width); q = d[i['page']].get_pixmap(matrix=pymupdf.Matrix(z, z), clip=r).tobytes('png'); m, bad = mathml(i['tex'], True); h += f'<div><b>{i["id"]}</b><i><img src="data:image/png;base64,{base64.b64encode(q).decode()}"></i><u>{m or html.escape(str(bad))}</u></div>'
+        n = f'{wd}/math/compare-{k // 12 + 1:02d}'; open(n + '.html', 'w', encoding='utf8').write(h)
+        with contextlib.suppress(sp.TimeoutExpired): sp.run([ch, *root, '--headless=new', '--disable-gpu', '--hide-scrollbars', f'--user-data-dir={wd}/math/prof{k}', f'--window-size=1500,{149 * len(G)}', f'--screenshot={n}.png', 'file:///' + n.lstrip('/') + '.html'], capture_output=True, timeout=30)
+        shutil.rmtree(f'{wd}/math/prof{k}', ignore_errors=True); os.remove(n + '.html'); return n + '.png' if os.path.exists(n + '.png') else n + '.png MISSING'
+    for k in range(0, len(L), 12): o.append(one(k))      # one after another: a page of a PDF cannot be read from two threads
+    return f'formulas to compare: {len(L)} in ' + ', '.join(o)
 def mobi_():
     from PIL import Image; import mobi
     env = {**os.environ, 'CALIBRE_CONFIG_DIRECTORY': f'{wd}/calcfg', 'CALIBRE_TEMP_DIR': wd}; m = f'{wd}/book.mobi'
@@ -56,9 +74,9 @@ def shots():
             if os.path.exists(o): S.paste(Image.open(o).convert('RGB'), (i * 570, r * 1110))
     k = sum(not os.path.exists(f'{wd}/sim/{i}{r}.png') for i, r, _ in J)
     S.save(f'{wd}/shots.png'); return f'screenshots: {wd}/shots.png  ({", ".join(F)})' + (f' | {k} of {len(J)} MISSING, the browser made no picture' if k else '')
-jobs = [epubcheck, shots] + ([] if '--no-mobi' in sys.argv else [mobi_] if tools.calibre() else [lambda: 'mobi: skipped, Calibre is not installed (setup.sh --mobi adds it)'])
+jobs = [epubcheck, shots] + ([lambda: epubcheck('book-mathml.epub'), formulas_] if os.path.exists(f'{wd}/book-mathml.epub') else []) + ([] if '--no-mobi' in sys.argv else [mobi_] if tools.calibre() else [lambda: 'mobi: skipped, Calibre is not installed (setup.sh --mobi adds it)'])
 out = sys.stdout      # the mobi library redirects sys.stdout while it runs: print only when all jobs are done
-with cf.ThreadPoolExecutor(3) as ex: R = [ex.submit(j) for j in jobs]
+with cf.ThreadPoolExecutor(4) as ex: R = [ex.submit(j) for j in jobs]
 bad = 0
 for r in R:
     try: t = r.result()

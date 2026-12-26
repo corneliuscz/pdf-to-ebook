@@ -17,7 +17,8 @@ Pages are **0-based PDF indexes** (as in `report.txt` and `styles`), not printed
 | `indented_quotes` | `true` when quotations have the size of the text and are only indented on both sides |
 | `endnote_pages` | `[338, 367]`: notes collected at the back under "Chapter N" lines; each goes to its chapter. Map their styles to `note` with `page_styles` |
 | `index_hang` | Index whose sub-entries are indented: smallest indent (points) of a turned line, between the deepest sub-entry step and the turn (e.g. 20) |
-| `title_fixes` | `[[regex, replacement]]` on chapter titles, in the text and in the contents. `chapter_word`: word put before a bare big chapter number (default `Chapter`) |
+| `title_fixes` | `[[regex, replacement]]` on chapter titles, in the text and in the contents. `chapter_word`: word put before a bare big chapter number (default `Chapter`, by `language`: `Kapitola`) |
+| `labels` | Words the script itself puts into the book. They follow `language` (`en`, `cs`, `sk`, otherwise English); override single ones: `{"notes": "Anmerkungen", "contents": "Inhalt"}`. Keys: `contents, notes, footnotes, start, cover, title_page, edited_by, chapter`. A printed heading equal to `notes` is replaced by the generated one |
 | `verse_regions` | `{page, clip}` songs and poems: printed lines are kept, stanzas split by the gap |
 | `html_regions` | `{page, clip, file}` replaces an area by hand-written HTML in the work folder. Use it for tables |
 | `drop_images` | xrefs of decorations to ignore |

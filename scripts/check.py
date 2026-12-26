@@ -35,7 +35,7 @@ def mobi_():
     return '\n'.join(o)
 def shots():
     from PIL import Image
-    ch = next((p for p in (r'C:\Program Files\Google\Chrome\Application\chrome.exe', r'C:\Program Files (x86)\Google\Chrome\Application\chrome.exe', r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe') if os.path.exists(p)), None)
+    ch = tools.browser(); root = ['--no-sandbox'] if hasattr(os, 'geteuid') and os.geteuid() == 0 else []      # Chrome refuses to start as root with its sandbox on
     if not ch: return 'no browser for screenshots'
     if '--shots' in sys.argv: F = sys.argv[sys.argv.index('--shots') + 1].split(',')
     else: L = sorted(glob.glob(f'{wd}/out/OEBPS/text/c[0-9]*.xhtml'), key=lambda p: -open(p, encoding='utf8').read().count('<figure')); F = ['contents'] + [os.path.basename(p)[:-6] for p in L[:2]] + [os.path.basename(sorted(L)[-1])[:-6]]
@@ -48,13 +48,14 @@ def shots():
         for r, x in enumerate((h, re.sub('<link[^>]*>', st, h))): p = f'{wd}/sim/{i}{r}.html'; open(p, 'w', encoding='utf8').write(re.sub(r'<\?xml.*?\?>', '', x)); J.append((i, r, p))
     def go(j):
         i, r, p = j; o = f'{wd}/sim/{i}{r}.png'
-        with contextlib.suppress(sp.TimeoutExpired): sp.run([ch, '--headless=new', '--disable-gpu', '--hide-scrollbars', '--allow-file-access-from-files', f'--user-data-dir={wd}/sim/prof{i}{r}', '--window-size=560,1100', f'--screenshot={o}', 'file:///' + p], capture_output=True, timeout=30)
+        with contextlib.suppress(sp.TimeoutExpired): sp.run([ch, *root, '--headless=new', '--disable-gpu', '--hide-scrollbars', '--allow-file-access-from-files', f'--user-data-dir={wd}/sim/prof{i}{r}', '--window-size=560,1100', f'--screenshot={o}', 'file:///' + p], capture_output=True, timeout=30)
         return i, r, o
     S = Image.new('RGB', (570 * len(F), 2210), 'gray')
     with cf.ThreadPoolExecutor(4) as ex:
         for i, r, o in ex.map(go, J):
             if os.path.exists(o): S.paste(Image.open(o).convert('RGB'), (i * 570, r * 1110))
-    S.save(f'{wd}/shots.png'); return f'screenshots: {wd}/shots.png  ({", ".join(F)})'
+    k = sum(not os.path.exists(f'{wd}/sim/{i}{r}.png') for i, r, _ in J)
+    S.save(f'{wd}/shots.png'); return f'screenshots: {wd}/shots.png  ({", ".join(F)})' + (f' | {k} of {len(J)} MISSING, the browser made no picture' if k else '')
 jobs = [epubcheck, shots] + ([] if '--no-mobi' in sys.argv else [mobi_] if tools.calibre() else [lambda: 'mobi: skipped, Calibre is not installed (setup.sh --mobi adds it)'])
 out = sys.stdout      # the mobi library redirects sys.stdout while it runs: print only when all jobs are done
 with cf.ThreadPoolExecutor(3) as ex: R = [ex.submit(j) for j in jobs]

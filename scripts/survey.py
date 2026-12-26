@@ -6,6 +6,7 @@ import sys, os, re, io, unicodedata, glob, json, html, zipfile, collections, shu
 warnings.filterwarnings('ignore')
 import pymupdf
 pymupdf.TOOLS.mupdf_display_errors(False)
+from formulas import share
 
 def words(t): return collections.Counter(w for w in re.findall(r'[^\W\d_]{4,}', unicodedata.normalize('NFKC', t).lower()))
 def body_text(d):
@@ -39,7 +40,7 @@ def pdf_info(p):
     full = body_text(d) if kind != 'scan' else ''
     bad = full.count('\ufffd') / max(1, len(full))
     xr = {x[0] for pg in d for x in pg.get_images()} if n < 900 else set()
-    return dict(kind=kind, pages=n, chars_pp=round(cpp), scan_pct=round(100 * scan / k), two_col_pct=round(100 * two / max(1, body)),
+    return dict(kind=kind, pages=n, chars_pp=round(cpp), scan_pct=round(100 * scan / k), two_col_pct=round(100 * two / max(1, body)), math_pct=round(100 * share(p)),
         outline=len(d.get_toc()), images=len(xr), bad_glyph_pct=round(100 * bad, 2), producer=(d.metadata.get('producer') or '')[:40],
         fonts=[f for f, _ in fonts.most_common(3)]), words(full)
 

@@ -37,6 +37,8 @@ if [ ! -x $VPY ]; then
   # --no-deps: PyMuPDF would pull in 140 MB for page layout recognition, which we do not use
   $VPY -m pip -q install --no-deps pymupdf pillow mobi loguru $([ $OS != windows ] || echo colorama win32-setctime) standard-imghdr || { [ $OS = windows ] || rm -rf venv; exit 1; }
 fi
+# formulas (added later: also for tools set up before)
+$VPY -c 'import latex2mathml' 2>/dev/null || $VPY -m pip -q install --no-deps latex2mathml
 if ! have epubcheck; then
   curl -fsSLo ec.zip https://github.com/w3c/epubcheck/releases/download/v5.2.1/epubcheck-5.2.1.zip
   echo "0532f6291faa2bb729dd253f958868a2a57dbd2c32f881a97c7c980c5940309e  ec.zip" | sha

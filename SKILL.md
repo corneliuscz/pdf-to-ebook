@@ -1,6 +1,6 @@
 ---
 name: pdf-to-ebook
-description: Convert typeset PDF books into clean, reflowable EPUB3 and matching Kindle MOBI, and redo badly auto-converted MOBI/EPUB files from the PDF. Use whenever the user wants a PDF book as EPUB or MOBI, says an ebook conversion is broken or ugly (split paragraphs, lost headings, dead notes, wrong pictures), wants a book folder or library surveyed for what can be converted, or says things like "převeď PDF na EPUB", "oprav MOBI", "nachystej knihu do čtečky", "projdi složku knih". Not for editing PDFs or converting a short office document.
+description: Convert typeset PDF books and scientific papers with formulas into clean, reflowable EPUB3 and matching Kindle MOBI, and redo badly auto-converted MOBI/EPUB files from the PDF. Use whenever the user wants a PDF book, textbook or paper as EPUB or MOBI, says an ebook conversion is broken or ugly (split paragraphs, lost headings, dead notes, wrong pictures, scattered formulas), wants a book folder or library surveyed for what can be converted, or says things like "převeď PDF na EPUB", "oprav MOBI", "nachystej knihu do čtečky", "projdi složku knih", "převeď článek", "paper se vzorci". Not for editing PDFs or converting a short office document.
 ---
 
 # PDF book -> EPUB + MOBI
@@ -30,7 +30,7 @@ Work in the scratchpad, one work folder per book. The library may sit in a synce
 
 | PDF kind | What to do |
 |---|---|
-| `typeset` | Convert. `two_col_pct` over ~30 or a magazine layout means more manual work |
+| `typeset` | Convert. `two_col_pct` over ~30 or a magazine layout means more manual work, except for a two-column paper (`--article`). `math_pct` = share of pages with formulas, see "Formulas and papers" |
 | `scan+OCR` | Only OCR text behind page pictures: errors, no styles. Do not run it as a normal conversion; tell the user it needs proofreading and let them choose |
 | `scan` | No text at all. Would need OCR first. Report, do not convert |
 
@@ -71,10 +71,42 @@ Show the user the list (convert / redo MOBI / leave / not possible) and agree on
 Leave out only the printed contents and list of illustrations (the ebook has its own, linked), the half title, blank pages and
 marks of the scanning or cropping software. If the PDF has no back cover, say so. Compare the letters of these pages with the PDF too.
 
+## Formulas and papers
+
+`init` finds mathematical fonts by itself and writes `"math": true`. For a scientific paper use `init PAPER.pdf WORK --article`: it also
+sets the title, authors, abstract, tables, figures and references. Check `line_roles` and `image_regions` it made; a figure drawn from
+text and lines may need its region corrected. The report has these extra lines: FORMULAS (counts), FORMULA (look at it), LINKS (citations and references made).
+
+| Formula | `book.epub`, reader with MathML | `book.epub`, other readers | MOBI |
+|---|---|---|---|
+| Letters, indexes, exponents in a sentence | text with `<sub>`, `<sup>` | the same | the same |
+| Fraction or root in a sentence | MathML | on one line: `(a+b)/c`, `√(x)` | on one line |
+| On a line of its own, transcribed | MathML, breaks to the width of the screen | picture | picture |
+| On a line of its own, not transcribed | picture | picture | picture |
+
+There is one EPUB. It holds both forms and the reader picks: `assets/math.css` shows the MathML only where it can be drawn, a reader without it
+(or one that ignores CSS) shows the picture. Formulas wider than 20 letters are divided into rows, also in the pictures. The MOBI is made from
+`mobi-source.epub`, which has the formulas as sharp JPEGs, because Calibre turns PNG into GIF with few shades.
+A reader that shrinks pictures without smoothing shows jagged letters in any format; that is a fault of the reader, check the same book in another one. SVG is not used:
+KF8 supports it, but some phone readers do not show SVG formulas.
+
+1. After the first build run `PY S/scripts/pdf2epub.py math WORK/book.json --pages 3,4,11` and look at `WORK/math/pages.png`: every formula on
+   its own line framed red, those inside a sentence blue. Correct mistakes in `WORK/math.json` (see `references/config.md`), then build again.
+2. Transcribe the formulas: MathML grows with the text, follows a dark theme and is what the user wants in EPUB. Do a paper whole without asking;
+   in a textbook with thousands of formulas ask which part. `pdf2epub.py math WORK/book.json` writes `WORK/math/sheet-NN.png` with formulas not
+   yet transcribed. Read them and put LaTeX into `tex` of the same `id` in `math.json`. Write exactly what is printed, also the author's mistakes.
+   Put `\quad` after a comma between separate formulas: that is the first place where the line may break. Build again: characters of the transcript are
+   compared with the PDF, and one that differs stays a picture and is named in the report.
+3. `check.py` puts print and transcript side by side in `WORK/math/compare-NN.png`. **Look at all of them:** the comparison of characters does not
+   notice a swapped numerator and denominator or an index on the wrong letter.
+4. `formulas turned into GIF` in the output of `check.py` must be 0. Look at a chapter at the width of a phone (about 380 px) too.
+
 ## 3. What readers really do (learned the hard way)
 
 - **Some readers ignore the book's CSS**, stretch every picture to the column and use a dark theme. So order and grouping must
   be right in the bare HTML. The bottom row of `shots.png` imitates this.
+- **Some readers draw MathML as pictures of their own**, so CSS for `img` around formulas hits those too. Style only our pictures
+  (`img.fml`); `div.eq img { width: 100% }` once blew a single letter up to a whole page.
 - **People and portraits:** name as heading, then photo, then text. A floated photo ends up beside the previous person.
 - **Photo credit and caption** belong in one `figcaption`: `Caption (USAF Photo by X)`. Separate elements get different fonts.
 - **Small pictures** get transparent side margins so stretching keeps them small. The script does it from the printed width.

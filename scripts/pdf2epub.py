@@ -11,6 +11,11 @@ esc = lambda s: html.escape(s, quote=False)
 NUM = re.compile(r'^(?:[A-Z] )?\W*(\d{1,4}|[ivxlc]{1,8})\W*$')
 C = collections.Counter
 CHAP = re.compile(r'(chapter|part|appendix|kapitola|část|příloha)\s+(\d{1,2}|[ivx]+|[a-h]|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)', re.I)
+# words the script itself puts into the book; other languages get English, "labels" in book.json overrides single words
+LABELS = {
+    'en': dict(contents='Contents', notes='Notes', footnotes='Footnotes', start='Start', cover='Cover', title_page='Title Page', edited_by='Edited by', chapter='Chapter'),
+    'cs': dict(contents='Obsah', notes='Poznámky', footnotes='Poznámky pod čarou', start='Začátek', cover='Obálka', title_page='Titulní strana', edited_by='Redakce', chapter='Kapitola'),
+    'sk': dict(contents='Obsah', notes='Poznámky', footnotes='Poznámky pod čiarou', start='Začiatok', cover='Obálka', title_page='Titulná strana', edited_by='Redakcia', chapter='Kapitola')}
 
 # ---------------------------------------------------------------- reading lines
 ITEM = re.compile(r'\s*\(?([a-z]|\d{1,2})[.)]\s')
@@ -180,7 +185,10 @@ class Build(Book):
         s.c = c = json.load(open(cf, encoding='utf8')); s.wd = os.path.dirname(os.path.abspath(cf)); super().__init__(c['pdf'])
         s.out = f'{s.wd}/out'; shutil.rmtree(s.out, ignore_errors=True)
         for p in ('META-INF', 'OEBPS/text', 'OEBPS/images', 'OEBPS/css'): os.makedirs(f'{s.out}/{p}')
-        s.split_captions(); s.rep = []; s.layout_roles(); s.W = C(); s.img = {}; s.docs = []; s.hyph = {}; s.src = C()
+        s.rep = []; own = c.get('labels', {}); s.lab = {**LABELS['en'], **LABELS.get(re.split('[-_]', c['language'].lower())[0], {}), **own}
+        if set(own) - set(LABELS['en']): s.note('LABELS unknown:', ', '.join(sorted(set(own) - set(LABELS['en']))), '| known:', ', '.join(LABELS['en']))
+        s.cword = c.get('chapter_word', s.lab['chapter']); s.nhead = '|'.join(['notes', 'poznámky', re.escape(s.lab['notes'])])      # printed heading of the notes: ours replaces it
+        s.split_captions(); s.layout_roles(); s.W = C(); s.img = {}; s.docs = []; s.hyph = {}; s.src = C()
         for P in s.P:
             for l in P:
                 w = re.findall(r"[^\W_]+(?:-[^\W_]+)*", text(l).rstrip())
@@ -407,15 +415,18 @@ class Build(Book):
                 while ys and ys[0][0] <= l['y'] and k != 2 or ys and k == 0 and ys[0][0] <= l['y']: s.fig(n, ys.pop(0)[1])
                 r = 'index' if idx and s.role(l, n) in ('body', 'note', 'quote') else s.role(l, n); t = text(l).strip(); gap = l['y'] - prev['y'] if prev and pc == k else 0; runs = [list(x) for x in l['runs']]
                 if r == 'footnote': s.foot(t, runs, n); continue
+                if s.held and (r != 'note' or n in s.endp or CHAP.fullmatch(t)):      # text after a numbered note
+                    if r in ('body', 'quote') and n not in s.endp and not CHAP.fullmatch(t): prev, pc = s.resume(n); gap = l['y'] - prev['y'] if prev and pc == k else 0
+                    else: s.settle()
                 if n in s.endp and CHAP.fullmatch(t):
-                    s.close(); num = CHAP.fullmatch(t).group(2); s.dest = next((x for x in s.sec if re.match(rf'chapter {num}\b', x['title'], re.I)), None)
+                    s.close(); num = CHAP.fullmatch(t).group(2); s.dest = next((x for x in s.sec if re.match(rf'(?:chapter|kapitola|{re.escape(s.cword)}) {num}\b', x['title'], re.I)), None)
                     if not s.dest: s.note('ENDNOTES for an unknown chapter, page', n, t)
                     continue
-                if n in s.endp and r == 'h1': s.close(); continue
+                if n in s.endp and r == 'h1': s.close(); l['nhead'] = bool(re.fullmatch(s.nhead, t, re.I)); continue
                 if n not in s.endp and s.dest: s.close(); s.dest = None
                 if r in ('body', 'quote') and s.fsym.get(n): runs = [[re.sub(r'[*†‡§]+', lambda m: f'\x00S{n}:{m.group(0)}\x00' if m.group(0) in s.fsym[n] else m.group(0), q), st] for q, st in runs]
                 if CHAP.fullmatch(t) and r in ('body', 'h1', 'h2', 'h3', 'quote'): r = 'chapnum'
-                if r == 'h1' and re.fullmatch(r'\d{1,2}', t): r = 'chapnum'; t = f"{c.get('chapter_word', 'Chapter')} {t}"
+                if r == 'h1' and re.fullmatch(r'\d{1,2}', t): r = 'chapnum'; t = f"{s.cword} {t}"
                 if re.fullmatch(r'(\*\s*){2,5}', t): s.start('sep', runs, n); s.close()
                 elif r in ('h1', 'h2', 'h3'):
                     if s.kind == r and prev and 0 < gap < 2.6 * max(l['size'], prev['size']):
@@ -432,9 +443,9 @@ class Build(Book):
                     m = re.match(r'(\d{1,3})(?:[.)]\s*|\s+)(?=\S)' if n not in s.endp else r'(\d{1,3})\.\s+(?=\S)', t)
                     if not m and 's' in runs[0][1] and runs[0][0].strip().isdigit(): m = re.match(r'(\d{1,3})\s*', t)
                     if m and s.nextnote(int(m.group(1))) and not (int(m.group(1)) == 1 and s.kind == 'note' and not re.match(r'1[.)]', t)):
-                        k0 = len(m.group(0)); s.start('note', runs, n); s.notenum = int(m.group(1)); s.cut(s.t, k0)
-                    elif s.kind == 'note' or (s.sec and s.ns()['notes'] and s.kind != 'h1'): s.t.add(runs, s.take()) if s.kind == 'note' else s.resume_note(runs)
-                    elif re.fullmatch(r'notes?|endnotes?', t, re.I): s.close()
+                        k0 = len(m.group(0)); s.hold(n, prev, pc); s.start('note', runs, n); s.notenum = int(m.group(1)); s.cut(s.t, k0)
+                    elif s.kind == 'note' or (s.sec and s.ns()['notes'] and s.kind != 'h1'): s.t.add(runs, s.take()) if s.kind == 'note' else (s.hold(n, prev, pc), s.resume_note(runs))
+                    elif re.fullmatch(rf'note|endnotes?|{s.nhead}', t, re.I): s.close(); l['nhead'] = True
                     else: s.para('quote', l, runs, n, gap, lead, left.get(k), right[k], prev)
                 elif r == 'index':
                     if getattr(s, 'ixn', None) != n: s.ixn = n; s.ix = {kk: min(q['x0'] for q, z in items if z == kk) for kk in {z for _, z in items}}      # left and right pages have different margins
@@ -446,7 +457,7 @@ class Build(Book):
                         if s.kind != 'index' or k not in s.ix or l['x0'] < s.ix[k]: s.ix = {**getattr(s, 'ix', {}), k: min(q['x0'] for q, kk in items if kk == k)}
                         s.start('index', runs, n); s.ixo = l['x0'] - s.ix[k]; s.lev = min(3, round(s.ixo / 9))
                 elif r in ('caption', 'credit'): s.start('capt', runs, n) if s.kind != 'capt' else s.t.add(runs, s.take())
-                elif re.fullmatch(r'notes', t, re.I) and len(t) < 8: s.close()
+                elif re.fullmatch(s.nhead, t, re.I): s.close(); l['nhead'] = True
                 elif hp0 is not None and l['y'] > hp0: 
                     hm = min(q['x0'] for q, _ in items); hi = C(round(q['x0'] - hm) for q, _ in items if 12 < q['x0'] - hm < 60).most_common(1)
                     if s.kind == 'hang' and l['x0'] - hm > (hi[0][0] - 4 if hi else 3): s.t.add(runs, s.take())
@@ -456,7 +467,7 @@ class Build(Book):
                 else: s.para('quote' if r == 'quote' else 'p', l, runs, n, gap, lead, *edge(l, k), prev, edge(prev, k) if prev and pc == k else None)
                 prev = l; pc = k
             for _, f in ys: s.fig(n, f)
-        s.close()
+        s.settle(); s.close(); s.flush()
     hx = None; dropcap = ''; notenum = 0; lev = 0
     def take(s): m = [n for n in s.marks if n not in s.inhtml]; s.marks = []; return m      # pages anchored inside hand-written HTML are left out
     def cut(s, T, k):
@@ -475,6 +486,18 @@ class Build(Book):
     def resume_note(s, runs):      # a note continued on the next page, after body text
         q = s.ns()['notes'][-1]; s.close_only(); q['t'].add(runs)
     def close_only(s): s.close()
+    # a numbered note at the foot of the page interrupts the paragraph above it, which may go on after the note
+    held = None
+    def hold(s, n, prev, pc):
+        if s.kind not in ('p', 'quote', 'li', 'hang') or n in s.endp: return
+        if not s.sec: s.section(s.c['title'], s.t.n)
+        s.held = dict(t=s.t, kind=s.kind, figs=s.figs, n=n, prev=prev, pc=pc); s.t = None; s.kind = None; s.figs = []
+    def resume(s, n):      # text follows: back to the paragraph, para() decides whether it goes on. -> its last line, if on this page
+        s.close(); h = s.held; s.held = None; s.t = h['t']; s.kind = h['kind']; s.figs = h['figs'] + s.figs
+        return (h['prev'], h['pc']) if h['n'] == n else (None, None)
+    def settle(s):         # a heading, the end...: the paragraph ended before the note; pictures met since then stay for what comes next
+        if not s.held: return
+        h = s.held; s.held = None; now = s.t, s.kind, s.figs; s.t = h['t']; s.kind = h['kind']; s.figs = h['figs']; s.close(); s.t, s.kind, s.figs = now
     def start(s, kind, runs, n):
         s.close(); s.kind = kind; s.t = Text(s); s.t.n = n
         if s.dropcap and kind in ('p', 'quote'): runs[0][0] = s.dropcap + runs[0][0].lstrip(); s.dropcap = ''
@@ -521,9 +544,9 @@ class Build(Book):
         else: x['out'].append(({'p': 'raw', 'author': 'raw', 'hang': 'raw', 'sep': 'raw'}.get(k, k), {'p': '<p>%s</p>', 'author': '<p class="author">%s</p>', 'li': '<li>%s</li>', 'quote': '<p>%s</p>', 'verse': '<p class="verse">%s</p>', 'hang': '<p class="hang">%s</p>', 'sep': '<p class="sep">%s</p>'}[k] % T.html()))
         s.flush()
     def flush(s):
-        if s.figs and s.sec: s.sec[-1]['out'] += [('raw', f) for f in s.figs]; s.figs = []
+        if s.figs and s.sec and not s.held: s.sec[-1]['out'] += [('raw', f) for f in s.figs]; s.figs = []
     def fig(s, n, f):
-        pre = ''.join(f'\x00P{m}\x00' for m in s.take()) if s.t is None or s.kind in ('h1', 'h2', 'h3') else ''      # a page of pictures only: its page anchor goes with the picture, not to the next text (maybe another chapter)
+        pre = ''.join(f'\x00P{m}\x00' for m in s.take()) if s.t is None and not s.held or s.kind in ('h1', 'h2', 'h3') else ''      # a page of pictures only: its page anchor goes with the picture, not to the next text (maybe another chapter)
         if 'html' in f:
             s.inhtml |= {int(m) for m in re.findall('\x00P(\\d+)\x00', f['html'])}
             s.figs.append((f'<div>{pre}</div>\n' if pre else '') + f['html'])
@@ -570,9 +593,9 @@ class Build(Book):
                 if not q: s.note('FOOTNOTE mark without note', fn, 'page', m.group(1)); return m.group(2)
                 q['id'] = f'f{len(FN) + 1}'; FN.append(q); return f'<a epub:type="noteref" role="doc-noteref" id="r{q["id"]}" href="#{q["id"]}">{q["sym"]}</a>'
             b = re.sub('\x00S(\\d+):(.*?)\x00', fref, b)
-            if FN: b += '\n<section epub:type="footnotes" class="notes">\n<h2>Footnotes</h2>\n' + ''.join(f'<p id="{q["id"]}">{q["sym"]} {q["t"].html()} <a role="doc-backlink" href="#r{q["id"]}">↩</a></p>\n' for q in FN) + '</section>'
+            if FN: b += '\n<section epub:type="footnotes" class="notes">\n<h2>' + esc(s.lab['footnotes']) + '</h2>\n' + ''.join(f'<p id="{q["id"]}">{q["sym"]} {q["t"].html()} <a role="doc-backlink" href="#r{q["id"]}">↩</a></p>\n' for q in FN) + '</section>'
             if x['notes']:
-                b += '\n<section epub:type="endnotes" role="doc-endnotes" class="notes">\n<h2>Notes</h2>\n'
+                b += '\n<section epub:type="endnotes" role="doc-endnotes" class="notes">\n<h2>' + esc(s.lab['notes']) + '</h2>\n'
                 for q in x['notes']:
                     h = re.sub('\x00R(\\d+)\x00', r'<sup>\1</sup>', q['t'].html()); back = f' <a role="doc-backlink" href="#r{q["id"]}">↩</a>' if q.get('ref') else ''
                     if not back: s.note('NOTE without ref', fn, q['num'], 'page', q['n'])
@@ -592,16 +615,16 @@ class Build(Book):
             q[2] = re.sub(r'(?m)^<p class="ix\d">.*$', lambda m: re.sub(r'([,;:”).] ?(?:<em>|<strong>)?)(\d{1,4})([–-]\d{1,4}|[–-] ?<em>\d{1,4}</em>)?(?= ?[,;<n]|[.:]?$|[.:](?: |<)| ill)', ixl, m.group(0)), q[2])
         front = []
         if c['cover']:
-            im = Image.open(c['cover']).convert('RGB'); im.save(f'{s.out}/OEBPS/images/cover.jpg', quality=92); front.append(['cover.xhtml', 'Cover', f'<div class="cover"><img src="../images/cover.jpg" alt="Cover: {html.escape(c["title"])}"/></div>', []])
-        au = [a for a in c['authors'] if a.strip()]; by = '<br/>'.join(map(esc, au)); front.append(['title.xhtml', 'Title Page', f'<div class="titlepage"><h1>{esc(c["title"])}</h1>' + (f'<p class="subtitle">{esc(c["subtitle"])}</p>' if c['subtitle'] else '') + (f'<p>{"Edited by<br/>" if c["role"] == "edt" else ""}{by}</p>' if au else '') + f'<p>{esc(c["publisher"])}<br/>{esc(str(c.get("date_print") or c["date"]))}</p></div>', []])
+            im = Image.open(c['cover']).convert('RGB'); im.save(f'{s.out}/OEBPS/images/cover.jpg', quality=92); front.append(['cover.xhtml', s.lab['cover'], f'<div class="cover"><img src="../images/cover.jpg" alt="{html.escape(s.lab["cover"] + ": " + c["title"])}"/></div>', []])
+        au = [a for a in c['authors'] if a.strip()]; by = '<br/>'.join(map(esc, au)); front.append(['title.xhtml', s.lab['title_page'], f'<div class="titlepage"><h1>{esc(c["title"])}</h1>' + (f'<p class="subtitle">{esc(c["subtitle"])}</p>' if c['subtitle'] else '') + (f'<p>{esc(s.lab["edited_by"]) + "<br/>" if c["role"] == "edt" else ""}{by}</p>' if au else '') + f'<p>{esc(c["publisher"])}<br/>{esc(str(c.get("date_print") or c["date"]))}</p></div>', []])
         def extra(i, q):
             if 'page' not in q: return open(os.path.join(s.wd, q['file']), encoding='utf8').read()
             nm = s.render(q['page'], q.get('clip') or s.d[q['page']].rect, f'x{i}', 1, png=False); cp = q.get('caption')      # a whole PDF page as a picture: back cover
             return f'<h1>{esc(q["title"])}</h1>\n<figure>\n<img src="../images/{nm}" alt="{html.escape(q.get("alt") or cp or q["title"])}"/>' + (f'\n<figcaption>{esc(cp)}</figcaption>' if cp else '') + '\n</figure>'
         ed = [[f'x{i}.xhtml', q['title'], extra(i, q), []] for i, q in enumerate(c['extra_docs'], 1)]
         fr = [e for e, q in zip(ed, c['extra_docs']) if q.get('where', 'front') == 'front']; bk = [e for e, q in zip(ed, c['extra_docs']) if q.get('where') == 'back']
-        toc = fr + D + bk; con = '<h1>Contents</h1>\n<div class="contents">\n' + ''.join(f'<p class="c1"><a href="{f}">{esc(html.unescape(t))}</a></p>\n' + ''.join(f'<p class="c2"><a href="{f}#{i}">{esc(html.unescape(h))}</a></p>\n' for lv, i, h in H if lv == 2) for f, t, b, H in toc) + '</div>'
-        docs = front + fr + [['contents.xhtml', 'Contents', con, []]] + D + bk; lg = c['language']; T = lambda t: esc(html.unescape(t))
+        toc = fr + D + bk; LC = esc(s.lab['contents']); con = f'<h1>{LC}</h1>\n<div class="contents">\n' + ''.join(f'<p class="c1"><a href="{f}">{esc(html.unescape(t))}</a></p>\n' + ''.join(f'<p class="c2"><a href="{f}#{i}">{esc(html.unescape(h))}</a></p>\n' for lv, i, h in H if lv == 2) for f, t, b, H in toc) + '</div>'
+        docs = front + fr + [['contents.xhtml', s.lab['contents'], con, []]] + D + bk; lg = c['language']; T = lambda t: esc(html.unescape(t))
         for f, t, b, H in docs:
             open(f'{s.out}/OEBPS/text/{f}', 'w', encoding='utf8', newline='\n').write(f'<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="{lg}" xml:lang="{lg}">\n<head>\n<meta charset="utf-8"/>\n<title>{T(t)}</title>\n<link rel="stylesheet" type="text/css" href="../css/style.css"/>\n</head>\n<body>\n{b}\n</body>\n</html>\n')
         css = os.path.join(s.wd, 'style.css'); shutil.copy(css if os.path.exists(css) else os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'assets', 'style.css'), f'{s.out}/OEBPS/css/style.css')
@@ -612,13 +635,13 @@ class Build(Book):
             for i, h in h2: k += 1; ncx += f'<navPoint id="n{k}" playOrder="{k}"><navLabel><text>{T(h)}</text></navLabel><content src="text/{f}#{i}"/></navPoint>'
             ncx += '</navPoint>\n'
         pl = ''.join(f'<li><a href="text/{P[n]}#pg{s.label(n)}">{s.label(n)}</a></li>\n' for n in sorted(P)); w = lambda p, t: open(f'{s.out}/{p}', 'w', encoding='utf8', newline='\n').write(t)
-        w('OEBPS/nav.xhtml', f'<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="{lg}" xml:lang="{lg}">\n<head><meta charset="utf-8"/><title>Contents</title></head>\n<body>\n<nav epub:type="toc" id="toc"><h1>Contents</h1><ol>\n{nav}</ol></nav>\n<nav epub:type="landmarks" hidden="hidden"><ol><li><a epub:type="toc" href="text/contents.xhtml">Contents</a></li><li><a epub:type="bodymatter" href="text/{D[0][0]}">Start</a></li></ol></nav>\n<nav epub:type="page-list" hidden="hidden"><ol>\n{pl}</ol></nav>\n</body></html>')
+        w('OEBPS/nav.xhtml', f'<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" lang="{lg}" xml:lang="{lg}">\n<head><meta charset="utf-8"/><title>{LC}</title></head>\n<body>\n<nav epub:type="toc" id="toc"><h1>{LC}</h1><ol>\n{nav}</ol></nav>\n<nav epub:type="landmarks" hidden="hidden"><ol><li><a epub:type="toc" href="text/contents.xhtml">{LC}</a></li><li><a epub:type="bodymatter" href="text/{D[0][0]}">{esc(s.lab["start"])}</a></li></ol></nav>\n<nav epub:type="page-list" hidden="hidden"><ol>\n{pl}</ol></nav>\n</body></html>')
         uid = 'urn:uuid:' + str(uuid.uuid5(uuid.NAMESPACE_URL, f"{c['title']}|{c['authors']}|{c['revision']}"))   # bump revision so readers do not serve a cached copy
         w('OEBPS/toc.ncx', f'<?xml version="1.0" encoding="utf-8"?>\n<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head><meta name="dtb:uid" content="{uid}"/></head><docTitle><text>{esc(c["title"])}</text></docTitle><navMap>\n{ncx}</navMap></ncx>')
         man = ''.join(f'<item id="{f[:-6]}" href="text/{f}" media-type="application/xhtml+xml"/>\n' for f, *_ in docs)
         for f in sorted(os.listdir(f'{s.out}/OEBPS/images')): man += f'<item id="img-{f.replace(".", "-")}" href="images/{f}" media-type="image/{"png" if f.endswith("png") else "jpeg"}"{" properties=" + chr(34) + "cover-image" + chr(34) if f == "cover.jpg" else ""}/>\n'
         au = ''.join(f'<dc:creator id="a{i}">{esc(a)}</dc:creator><meta refines="#a{i}" property="role" scheme="marc:relators">{c["role"]}</meta>\n' for i, a in enumerate(au)); now = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-        w('OEBPS/content.opf', f'<?xml version="1.0" encoding="utf-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="{lg}">\n<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n<dc:identifier id="uid">{uid}</dc:identifier>\n<dc:title>{esc(c["title"] + (": " + c["subtitle"] if c["subtitle"] else ""))}</dc:title>\n{au}<dc:language>{lg}</dc:language>\n' + (f'<dc:publisher>{esc(c["publisher"])}</dc:publisher>\n' if c['publisher'] else '') + (f'<dc:date>{c["date"]}</dc:date>\n' if c['date'] else '') + f'<meta property="dcterms:modified">{now}</meta>\n' + ('<meta name="cover" content="img-cover-jpg"/>\n' if c['cover'] else '') + f'</metadata>\n<manifest>\n<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>\n<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>\n<item id="css" href="css/style.css" media-type="text/css"/>\n{man}</manifest>\n<spine toc="ncx">\n' + ''.join(f'<itemref idref="{f[:-6]}"/>\n' for f, *_ in docs) + f'</spine>\n<guide>' + ('<reference type="cover" title="Cover" href="text/cover.xhtml"/>' if c['cover'] else '') + f'<reference type="toc" title="Contents" href="text/contents.xhtml"/><reference type="text" title="Start" href="text/{D[0][0]}"/></guide>\n</package>')
+        w('OEBPS/content.opf', f'<?xml version="1.0" encoding="utf-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" xml:lang="{lg}">\n<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n<dc:identifier id="uid">{uid}</dc:identifier>\n<dc:title>{esc(c["title"] + (": " + c["subtitle"] if c["subtitle"] else ""))}</dc:title>\n{au}<dc:language>{lg}</dc:language>\n' + (f'<dc:publisher>{esc(c["publisher"])}</dc:publisher>\n' if c['publisher'] else '') + (f'<dc:date>{c["date"]}</dc:date>\n' if c['date'] else '') + f'<meta property="dcterms:modified">{now}</meta>\n' + ('<meta name="cover" content="img-cover-jpg"/>\n' if c['cover'] else '') + f'</metadata>\n<manifest>\n<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>\n<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>\n<item id="css" href="css/style.css" media-type="text/css"/>\n{man}</manifest>\n<spine toc="ncx">\n' + ''.join(f'<itemref idref="{f[:-6]}"/>\n' for f, *_ in docs) + f'</spine>\n<guide>' + (f'<reference type="cover" title="{html.escape(s.lab["cover"])}" href="text/cover.xhtml"/>' if c['cover'] else '') + f'<reference type="toc" title="{html.escape(s.lab["contents"])}" href="text/contents.xhtml"/><reference type="text" title="{html.escape(s.lab["start"])}" href="text/{D[0][0]}"/></guide>\n</package>')
         w('META-INF/container.xml', '<?xml version="1.0"?>\n<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
         ep = f'{s.wd}/book.epub'
         with zipfile.ZipFile(ep, 'w') as z:
@@ -634,8 +657,9 @@ class Build(Book):
             for l in s.P[n]:
                 if l.get('running') or l.get('inpic') or not l['horiz'] or s.role(l, n) == 'skip':
                     if not NUM.match(text(l).strip()): dropped[('inpic' if l.get('inpic') else 'running' if l.get('running') else 'skip') + ': ' + text(l).strip()[:70]] += 1
-                else: keep.update(ch for ch in text(l) if ch.isalpha())
-        tx = html.unescape(re.sub('<[^>]+>', '', ''.join(b for *_, b, _ in [(q[0], q[1], q[2], 0) for q in D]))); got = C(ch for ch in tx if ch.isalpha())
+                elif not l.get('nhead'): keep.update(ch for ch in text(l) if ch.isalpha())
+        tx = re.sub(r'(<section epub:type="(?:foot|end)notes"[^>]*>\n)<h2>.*?</h2>', r'\1', ''.join(q[2] for q in D))      # our own headings are not in the PDF
+        tx = html.unescape(re.sub('<[^>]+>', '', tx)); got = C(ch for ch in tx if ch.isalpha())
         a = keep - got; b = got - keep; head = [f'pages skipped: {s.skipped}', f'letters PDF {sum(keep.values())} EPUB {sum(got.values())} | only PDF {sum(a.values())} {dict(a.most_common(12))} | only EPUB {sum(b.values())} {dict(b.most_common(12))}',
             f'sections {len(D)}, headings {sum(len(q[3]) for q in D)}, pictures {len(s.img)}, notes {sum(len(x["notes"]) for x in s.sec)}, page anchors {len(P)}', od]
         tail = ['-- hyphens joined on a guess (check, move wrong ones to hyphen_keep): ' + ', '.join(sorted(s.hyph)), '-- dropped lines:'] + [f'{v}x {k}' for k, v in dropped.most_common()]
